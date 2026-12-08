@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { can, moveTo, detectService, missing, jobTotal, linesTotal, clashes, isRepeat, alerts, metrics, slotStart, blankJob, stageName } from '../js/logic.js';
+import { can, moveTo, detectService, missing, jobTotal, linesTotal, clashes, isRepeat, alerts, metrics, slotStart, blankJob, stageName, toolsFor, makeBrief, nextStep, workerNotices, forWorker, due, pay, settle, cashToCollect } from '../js/logic.js';
 import { sampleData } from '../js/sample.js';
 
 const services = [{ id: 's1', name: 'Bulb or light change', keywords: ['bulb', 'light', 'lamp', 'tube light'] }, { id: 's2', name: 'Blocked drain', keywords: ['blocked', 'blockage', 'drain', 'clogged', 'water not going'] }, { id: 's3', name: 'AC service', keywords: ['ac', 'air conditioner', 'cooling'] }];
@@ -53,4 +53,74 @@ test('alerts and metrics on the sample data', () => {
   assert.ok(m.firstTime > 0 && m.firstTime <= 1); assert.ok(m.rating >= 1 && m.rating <= 5);
   assert.ok(s.jobs.every(j => s.customers.some(c => c.id === j.customer)));
   assert.ok(s.jobs.filter(j => j.schedule).every(j => slotStart(j) !== null && s.workers.some(w => w.id === j.schedule.worker)));
+});
+
+test('tools list comes from the service and the quote lines, and keeps ticks', () => {
+  const sv = [{ id: 'a', name: 'Leak repair', tools: ['Wrench', 'Bucket'], parts: ['Hose'] }, { id: 'b', name: 'Bulb change', tools: ['Ladder', 'Bucket'], parts: [] }];
+  const job = { service: 'a', quote: { lines: [{ name: 'Leak repair' }, { name: 'bulb change' }, { name: 'Call-out' }] } };
+  assert.deepEqual(toolsFor(job, sv), { tools: ['Wrench', 'Bucket', 'Ladder'], parts: ['Hose'] });
+  const first = makeBrief({ service: 'a', quote: null }, sv);
+  first.tools[0].state = 'packed'; first.tools.push({ name: 'Tall ladder', state: 'missing', added: true });
+  const again = makeBrief(job, sv, first);
+  assert.deepEqual(again.tools.map(x => [x.name, x.state]), [['Wrench', 'packed'], ['Bucket', ''], ['Ladder', ''], ['Tall ladder', 'missing']]);
+});
+test('service person is told about new jobs, messages, changes and time', () => {
+  const now = new Date(2026, 11, 9, 11, 0).getTime(), s = sampleData(now);
+  const bilal = workerNotices(s, 'w3', now);
+  assert.equal(bilal[0].kind, 'new');
+  assert.ok(bilal.some(n => n.kind === 'message' && /tall ladder/.test(n.sub)));
+  const j = s.jobs.find(x => x.schedule && x.schedule.worker === 'w3' && x.status === 'scheduled');
+  assert.equal(nextStep(j), 'Read the job and accept it.');
+  j.ack = { at: now, by: 'w3' }; j.thread.forEach(m => { m.seenAt = now; });
+  assert.equal(nextStep(j), 'Check the tools list and tick what you have packed.');
+  j.brief.tools.forEach(x => { x.state = 'packed'; });
+  assert.match(nextStep(j), /on my way/);
+  assert.equal(workerNotices(s, 'w3', now).length, 0);
+  j.schedule.changedAt = now + 1000;
+  assert.equal(workerNotices(s, 'w3', now + 2000)[0].kind, 'changed');
+  const late = workerNotices(s, 'w2', now).find(n => n.kind === 'late');
+  assert.ok(late);
+  assert.ok(can({ status: 'scheduled' }, 'decline', 'worker') && !can({ status: 'working' }, 'decline', 'worker'));
+});
+test('the office is told when a job is not accepted or a tool is missing', () => {
+  const now = new Date(2026, 11, 9, 11, 0).getTime(), s = sampleData(now);
+  const j = s.jobs.find(x => x.schedule && x.schedule.worker === 'w3' && x.status === 'scheduled');
+  assert.ok(alerts(s, now).some(a => /has not accepted/.test(a.text)));
+  j.ack = { at: now, by: 'w3' }; j.brief.tools[0].state = 'missing'; j.thread.push({ from: 'worker', text: 'No gauge set in my van', at: now, seenAt: 0 });
+  const a = alerts(s, now).map(x => x.text).join(' | ');
+  assert.match(a, /Bilal does not have AC gauge set/); assert.match(a, /new message from Bilal/); assert.doesNotMatch(a, /has not accepted/);
+});
+
+test('the service person never receives a price, a quote or a payment', () => {
+  const now = new Date(2026, 11, 9, 11, 0).getTime(), s = sampleData(now);
+  const banned = /price|amount|total|quote|cost|lines|payment|paid|held/i;
+  const walk = (v, path = '') => { if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${path}[${i}]`)); if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { assert.doesNotMatch(k, banned, `key ${path}.${k}`); walk(x, `${path}.${k}`); } };
+  for (const j of s.jobs) {
+    const v = forWorker(j, s); walk(v);
+    const { collect, ...rest } = v;
+    assert.doesNotMatch(JSON.stringify({ ...rest, photos: [] }), /AED\s?\d/, `money text in ${j.id}`);
+    if (j.payment.choice !== 'cash') assert.equal(collect.cash, undefined, `${j.id} shows cash without the customer choosing it`);
+  }
+  assert.ok(s.jobs.some(j => j.timeline.some(t => /AED \d/.test(t.text))), 'the sample has money in its records, so the filter is being exercised');
+});
+test('cash is shown only when the customer chose cash, and only what is still owed', () => {
+  const s = { currency: 'AED', customers: [] };
+  const j = { ...blankJob(), quote: { lines: [{ name: 'Leak', qty: 1, price: 180 }] }, extra: [{ id: 'e', desc: 'Trap', price: 90, status: 'pricing' }] };
+  assert.equal(due(j), 180); assert.equal(cashToCollect(j), 0); assert.equal(forWorker(j, s).collect.mode, 'wait');
+  j.payment.choice = 'online'; assert.deepEqual(forWorker(j, s).collect, { mode: 'online' });
+  j.payment.choice = 'cash'; assert.deepEqual(forWorker(j, s).collect, { mode: 'cash', cash: 180 });
+  j.extra[0].status = 'approved'; assert.equal(cashToCollect(j), 270);
+  pay(j, 'Cash', 270, 5, 'w1'); assert.equal(j.payment.status, 'paid'); assert.deepEqual(j.payment.held, { by: 'w1', amount: 270, at: 5 }); assert.deepEqual(forWorker(j, s).collect, { mode: 'paid' });
+  const k = { ...blankJob(), quote: { lines: [{ name: 'Drain', qty: 1, price: 150 }] }, extra: [] };
+  k.payment.choice = 'online'; pay(k, 'Online', 150, 1); assert.equal(k.payment.status, 'paid');
+  k.extra.push({ id: 'e', desc: 'Trap', price: 90, status: 'approved' }); settle(k); assert.equal(k.payment.status, 'part'); assert.equal(due(k), 90); assert.equal(cashToCollect(k), 0);
+});
+test('the office is told about extra work to price, cash being held and a declined job', () => {
+  const now = new Date(2026, 11, 9, 11, 0).getTime(), s = sampleData(now);
+  const j = s.jobs.find(x => x.status === 'working');
+  j.extra.push({ id: 'e2', desc: 'Loose tile', status: 'pricing', at: now }); j.payment.held = { by: 'w1', amount: 90, at: now };
+  const k = s.jobs.find(x => x.status === 'confirmed'); k.declined = { by: 'w3', reason: 'Not well today', at: now };
+  const a = alerts(s, now).map(x => x.text).join(' | ');
+  assert.match(a, /found extra work on site/); assert.match(a, /Imran is holding AED 90 in cash/); assert.match(a, /Bilal cannot take the job \(Not well today\)/);
+  assert.equal(workerNotices(s, 'w1', now).filter(n => n.kind === 'extra').length, 0);
 });

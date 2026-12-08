@@ -50,3 +50,13 @@ npm test
 ```
 
 MIT licence.
+
+## What the service person sees
+
+- A notification for each new job, change of time, message from the office, and answer on extra work. The office sees when the job is accepted, and is warned after 15 minutes if it is not.
+- A tools checklist built from the service and the quoted items. The agent can add tools and send instructions. "Don't have" warns the office at once.
+- No prices. The phone screen is built only from `forWorker()` in `js/logic.js`, which copies allowed fields one by one. A test fails if a price, quote, total, part cost or payment appears in it.
+- Extra work is reported by description only. The agent prices it and the customer approves it.
+- The customer chooses "pay online" (simulated, no card fields) or "pay cash". Only when cash is chosen does the phone show the amount to collect. Cash stays flagged at the office until it is handed in.
+
+Limit of the demo: all roles share one browser, so hiding prices is a screen rule here. A live version must apply the same `forWorker()` rule on the server, so the price is never sent to the phone at all.

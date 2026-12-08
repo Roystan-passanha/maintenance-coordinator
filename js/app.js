@@ -1,9 +1,9 @@
-import { STAGES, stageName, OPEN, REASONS, PAY, can, moveTo, pad, isoDate, hhmm, slotStart, detectService, missing, linesTotal, jobTotal, partsCost, clashes, isRepeat, alerts, metrics, blankJob } from './logic.js';
+import { STAGES, stageName, OPEN, REASONS, PAY, can, moveTo, pad, isoDate, hhmm, slotStart, detectService, missing, linesTotal, jobTotal, partsCost, clashes, isRepeat, alerts, metrics, blankJob, DECLINE, due, pay, settle, cashToCollect, makeBrief, nextStep, workerNotices, forWorker } from './logic.js';
 import { ENQUIRIES } from './sample.js';
 import { load, save, reset } from './store.js';
 
 const $ = id => document.getElementById(id);
-const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); for (const k of kids.flat()) if (k !== null && k !== undefined && k !== false) n.append(k); return n; };
+const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) n.append(k); return n; };
 let state = load();
 const ui = { tab: 'inbox', chat: '', enquiry: 0 };
 
@@ -29,9 +29,9 @@ function commit() { if (!save(state)) toast('This browser could not save the cha
 const log = (job, text, kind = 'note', who = me()) => job.timeline.push({ at: Date.now(), who, text, kind });
 const say = (cid, from, text) => { (state.chats[cid] = state.chats[cid] || []).push({ from, text, at: Date.now() }); };
 /** Change a job's stage, record it, and tell the customer when they would want to know. */
-function move(job, action, note, tell) {
+function move(job, action, note, tell, kind = 'status') {
   job.status = moveTo(action);
-  log(job, note, 'status');
+  log(job, note, kind);
   if (tell) say(job.customer, 'system', tell);
 }
 
@@ -66,7 +66,7 @@ function addPhoto(job, kind) {
   $('photo-file').click();
 }
 const photoStrip = job => (job.photos.length ? el('div', { className: 'photos' }, job.photos.map(p => el('figure', {}, el('img', { src: p.data, alt: `${p.kind} photo` }), `${p.kind} · ${hhmm(p.at)}`))) : el('p', { className: 'muted small', textContent: 'No photos yet.' }));
-const timeline = job => el('ul', { className: 'timeline' }, [...job.timeline].sort((a, b) => b.at - a.at).map(t => el('li', {}, t.text, el('time', { textContent: `${stamp(t.at)} · ${t.who}` }))));
+const timeline = list => el('ul', { className: 'timeline' }, [...list].sort((a, b) => b.at - a.at).map(t => el('li', {}, t.text, el('time', { textContent: `${stamp(t.at)} · ${t.who}` }))));
 
 // ---------- agent: inbox ----------
 function newEnquiry() {
@@ -158,12 +158,14 @@ function jobPanel(j) {
         : el('tr', {}, el('td', { textContent: l.name }), el('td', { className: 'num', textContent: l.qty }), el('td', { className: 'num', textContent: money(l.price) }), el('td', {})))));
     const add = select([['', 'Add an item from the price list'], ...state.services.map(s => [s.id, `${s.name} (${money(s.price)})`]), ['custom', 'Other item']], '', { ariaLabel: 'Add an item' });
     add.addEventListener('change', () => { if (!add.value) return; const s = service(add.value); lines.push(s ? { name: s.name, qty: 1, price: s.price } : { name: 'Other', qty: 1, price: 0 }); commit(); });
-    const extras = (j.extra || []).map(e => el('p', { className: `note note--${e.status === 'approved' ? 'ok' : e.status === 'pending' ? 'warn' : 'info'}`, textContent: `Extra work: ${e.desc}, ${money(e.price)}. ${e.status === 'pending' ? 'Waiting for the customer.' : e.status === 'approved' ? 'Approved by the customer.' : 'Declined by the customer.'}` }));
+    const extras = (j.extra || []).map(e => { if (e.status !== 'pricing') return el('p', { className: `note note--${e.status === 'approved' ? 'ok' : e.status === 'pending' ? 'warn' : 'info'}`, textContent: `Extra work: ${e.desc}, ${money(e.price)}. ${e.status === 'pending' ? 'Waiting for the customer.' : e.status === 'approved' ? 'Approved by the customer.' : 'Declined by the customer.'}` });
+      const p = input('', { type: 'number', min: 0, placeholder: `Price (${state.currency})`, ariaLabel: 'Price for the extra work' });
+      return el('div', { className: 'note note--late pricebox' }, el('strong', { textContent: 'Found on site, needs a price' }), el('span', { textContent: e.desc }), el('div', { className: 'composer__row' }, p, button('Send to customer', () => { if (!(Number(p.value) > 0)) return toast('Type a price for the extra work.'); e.price = Number(p.value); e.status = 'pending'; log(j, `Extra work priced at ${money(e.price)} and sent to the customer: ${e.desc}.`, 'price'); say(c.id, 'agent', `${j.schedule ? worker(j.schedule.worker).name : 'Our service person'} found extra work: ${e.desc}. The price is ${money(e.price)}. Please approve or decline here: ${trackLink(j)}`); commit(); }, 'btn--primary btn--small'))); });
     parts.push(el('div', { className: 'sect' }, el('h4', { textContent: 'Quote' }), lines.length ? table : el('p', { className: 'muted small', textContent: 'Choose a service above, or add an item.' }), editable ? add : null, extras,
       el('div', { className: 'total' }, el('span', { textContent: 'Total' }), el('span', { textContent: money(linesTotal(lines) + (j.extra || []).filter(e => e.status === 'approved').reduce((a, e) => a + e.price, 0)) })),
       el('div', { className: 'row' },
         editable ? button(j.status === 'quoted' ? 'Send updated quote' : 'Send quote on WhatsApp', () => { if (!lines.length || linesTotal(lines) <= 0) return toast('Add at least one priced item first.'); if (need.length) return toast(`Still to find out: ${need.join('; ')}.`);
-          j.quote = { lines: lines.map(l => ({ ...l })), sentAt: Date.now(), acceptedAt: 0 }; delete j.draft; move(j, 'quote', `Quote sent: ${money(linesTotal(lines))}.`);
+          j.quote = { lines: lines.map(l => ({ ...l })), sentAt: Date.now(), acceptedAt: 0 }; delete j.draft; move(j, 'quote', `Quote sent: ${money(linesTotal(lines))}.`, '', 'quote'); settle(j);
           say(c.id, 'agent', `Hi ${first(c.name)}, your quote for ${j.title}:\n${lines.map(l => `• ${l.name} x ${l.qty}: ${money(l.qty * l.price)}`).join('\n')}\nTotal: ${money(linesTotal(lines))}\nReply YES to confirm, or open ${trackLink(j)}`); commit(); }, 'btn--primary') : null,
         j.status === 'quoted' ? button('Customer accepts (demo)', () => customerSays(c.id, 'Yes, please go ahead.')) : null)));
   }
@@ -180,31 +182,61 @@ function jobPanel(j) {
     for (const n of [wsel, d, t, mins]) n.disabled = !editable;
     parts.push(el('div', { className: 'sect' }, el('h4', { textContent: j.status === 'revisit' ? 'Book the next visit' : 'Assign' }), j.status === 'revisit' ? el('p', { className: 'note note--warn', textContent: `Must come again: ${j.revisitReason}.` }) : null, wsel, el('div', { className: 'grid2' }, field('Date', d), field('Start time', t)), field('Minutes allowed', mins), warn,
       editable ? el('div', { className: 'row' }, button(j.status === 'scheduled' ? 'Change booking' : 'Assign and tell the customer', () => { if (!wsel.value || !d.value || !t.value) return toast('Choose a service person, a date and a start time.');
-        j.schedule = { worker: wsel.value, date: d.value, time: t.value, mins: Number(mins.value) || 60 }; const w = worker(wsel.value); move(j, 'schedule', `Assigned to ${w.name} for ${slotText(j)}.`, `Booked: ${w.name} will come ${slotText(j)}. Follow the job: ${trackLink(j)}`); commit(); toast(`${w.name} now sees ${j.id} on their phone.`); }, 'btn--primary')) : null));
+        const was = j.schedule, at = Date.now(); j.schedule = { worker: wsel.value, date: d.value, time: t.value, mins: Number(mins.value) || 60, assignedAt: was && was.worker === wsel.value ? was.assignedAt : at, changedAt: at };
+        if (!was || was.worker !== wsel.value) { j.ack = null; j.brief = makeBrief(j, state.services); } else j.brief = makeBrief(j, state.services, j.brief); j.declined = null; const w = worker(wsel.value); move(j, 'schedule', `Assigned to ${w.name} for ${slotText(j)}.`, `Booked: ${w.name} will come ${slotText(j)}. Follow the job: ${trackLink(j)}`); commit(); toast(`${w.name} has been sent ${j.id}. You will see when it is accepted.`); }, 'btn--primary')) : null));
   }
+  if (j.declined && j.status === 'confirmed') parts.splice(parts.length - 1, 0, el('p', { className: 'note note--late', textContent: `${worker(j.declined.by).name} cannot take this job: ${j.declined.reason}. Assign someone else.` }));
+  if (j.schedule && OPEN.has(j.status)) parts.push(briefPanel(j));
 
   // field record
   if (j.visits.length || j.photos.length || j.parts.length || j.signoff) parts.push(el('div', { className: 'sect' }, el('h4', { textContent: 'From the field' }), photoStrip(j),
-    j.parts.length ? el('p', { className: 'small', textContent: `Parts used: ${j.parts.map(p => `${p.name} (${money(p.cost)})`).join(', ')}. Parts cost ${money(partsCost(j))}.` }) : null,
+    j.parts.length ? el('div', { className: 'small' }, el('div', { textContent: `Parts used (type what each cost you). Parts cost ${money(partsCost(j))}.` }), j.parts.map(p => el('div', { className: 'partrow' }, el('span', { textContent: `${p.name} x ${p.qty || 1}` }), Object.assign(input(p.cost || '', { type: 'number', min: 0, placeholder: 'Cost', ariaLabel: `Cost of ${p.name}` }), { onchange(e) { p.cost = Math.max(0, Number(e.target.value) || 0); commit(); } })))) : null,
     j.signoff ? el('p', { className: 'small', textContent: `Signed off by ${j.signoff.name}, ${stamp(j.signoff.at)}.` }) : null,
     j.visits.length > 1 ? el('p', { className: 'small', textContent: `${j.visits.length} visits so far.` }) : null,
     j.rating ? el('p', { className: 'note note--ok', textContent: `Customer rating: ${j.rating.stars} out of 5${j.rating.comment ? `. "${j.rating.comment}"` : ''}` }) : null));
 
   // payment and closing
-  if (['done', 'closed'].includes(j.status)) {
-    const paid = j.payment.status === 'paid';
-    parts.push(el('div', { className: 'sect' }, el('h4', { textContent: 'Payment and closing' }),
-      paid ? el('p', { className: 'note note--ok', textContent: `Paid ${money(j.payment.amount)} by ${j.payment.method.toLowerCase()}.` }) : el('p', { className: 'note note--warn', textContent: `${money(jobTotal(j))} to collect.` }),
-      j.status === 'done' && !j.photos.some(p => p.kind === 'after') ? el('p', { className: 'note note--warn', textContent: 'No "after" photo was uploaded for this job.' }) : null,
+  if (j.quote && !['new', 'quoted', 'cancelled'].includes(j.status)) {
+    const p = j.payment, owes = due(j), w = j.schedule ? worker(j.schedule.worker) : null, wn = w ? w.name : 'The service person';
+    parts.push(el('div', { className: 'sect' }, el('h4', { textContent: ['done', 'closed'].includes(j.status) ? 'Payment and closing' : 'Payment' }),
+      owes <= 0 ? el('p', { className: 'note note--ok', textContent: `Paid in full: ${money(p.amount)}, ${p.method.toLowerCase()}.` }) : el('p', { className: 'note note--warn', textContent: `${money(owes)} still to pay.${p.amount ? ` ${money(p.amount)} received so far.` : ''}` }),
+      owes > 0 ? el('p', { className: 'note note--info', textContent: p.choice === 'cash' ? `Customer will pay cash. ${wn} is shown ${money(owes)} to collect, and nothing else about the price.` : p.choice === 'online' ? `Customer chose to pay online. ${wn} is told not to collect money.` : `Customer has not chosen how to pay. ${wn} is told not to collect money.` }) : null,
+      p.held ? el('p', { className: 'note note--warn', textContent: `${worker(p.held.by).name} is holding ${money(p.held.amount)} in cash since ${stamp(p.held.at)}.` }) : null,
+      j.status === 'done' && !j.photos.some(x => x.kind === 'after') ? el('p', { className: 'note note--warn', textContent: 'No "after" photo was uploaded for this job.' }) : null,
       el('div', { className: 'row' },
-        !paid ? button('Record payment', () => { const m = select(PAY.map(p => [p, p]), 'Cash'), a = input(jobTotal(j), { type: 'number', min: 0 }); ask('Record payment', [['Paid by', m], ['Amount', a]], 'Save', () => { j.payment = { status: 'paid', method: m.value, amount: Number(a.value) || 0, at: Date.now() }; log(j, `Payment recorded: ${money(j.payment.amount)} by ${m.value.toLowerCase()}.`, 'payment'); }); }) : null,
+        p.held ? button('Cash handed in', () => { log(j, `${worker(p.held.by).name} handed in ${money(p.held.amount)} in cash.`, 'payment'); p.held = null; commit(); }, 'btn--primary') : null,
+        owes > 0 && p.choice !== 'cash' ? button('Customer will pay cash', () => { p.choice = 'cash'; log(j, `Customer will pay cash. ${wn} was told the amount to collect.`, 'payment'); commit(); }) : null,
+        owes > 0 && p.choice === 'cash' ? button('Customer will pay online', () => { p.choice = 'online'; log(j, 'Customer will pay online. Cash collection cancelled.', 'payment'); commit(); }) : null,
+        owes > 0 ? button('Record payment', () => { const m = select(PAY.map(x => [x, x]), 'Bank transfer'), a = input(owes, { type: 'number', min: 0 }); ask('Record payment', [['Paid by', m], ['Amount', a]], 'Save', () => { if (!(Number(a.value) > 0)) return 'Type the amount received.'; pay(j, m.value, Number(a.value), Date.now()); log(j, `Payment recorded: ${money(Number(a.value))} by ${m.value.toLowerCase()}.`, 'payment'); }); }) : null,
         can(j, 'close', role) ? button('Close the job', () => { j.closedAt = Date.now(); move(j, 'close', 'Job closed by the agent.', `Job ${j.id} is complete. Thank you for choosing ${state.company}.`); commit(); }, 'btn--primary') : null,
         can(j, 'reopen', role) ? button('Needs another visit', () => { const r = select(REASONS.map(x => [x, x]), REASONS[0]), n = input('', { placeholder: 'What still needs doing?' }); ask('Send back for another visit', [['Reason', r], ['Note', n]], 'Reopen', () => { j.revisitReason = r.value; j.doneAt = 0; move(j, 'reopen', `Reopened for another visit: ${r.value}. ${n.value}`.trim()); }); }) : null)));
   }
   if (can(j, 'cancel', role)) parts.push(el('div', { className: 'row' }, button('Cancel this job', b => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Click again to cancel the job'; return; } move(j, 'cancel', 'Job cancelled by the agent.'); commit(); }, 'btn--danger btn--small'),
     button('Copy tracking link', async () => { try { await navigator.clipboard.writeText(trackLink(j)); toast('Tracking link copied.'); } catch (e) { toast(trackLink(j)); } }, 'btn--small')));
-  parts.push(el('div', { className: 'sect' }, el('h4', { textContent: 'Full record' }), timeline(j)));
+  parts.push(el('div', { className: 'sect' }, el('h4', { textContent: 'Full record' }), timeline(j.timeline)));
   return el('div', { className: 'job' }, parts);
+}
+
+/** What the service person has been told for this job: acceptance, tools, and messages both ways. */
+function briefPanel(j) {
+  const w = worker(j.schedule.worker), b = j.brief || { tools: [], parts: [] }, now = Date.now();
+  const fresh = j.thread.filter(m => m.from === 'worker' && !m.seenAt);
+  const tool = input('', { placeholder: 'Add a tool or item to bring', ariaLabel: 'Add a tool' });
+  const addTool = () => { const name = tool.value.trim(); if (!name) return; if (!j.brief) j.brief = b; if (b.tools.some(t => t.name.toLowerCase() === name.toLowerCase())) return toast('That is already on the list.'); b.tools.push({ name, state: '', added: true }); j.thread.push({ from: 'agent', text: `Also bring: ${name}.`, at: Date.now(), seenAt: 0 }); log(j, `Tool added for ${w.name}: ${name}.`, 'tools'); commit(); };
+  tool.addEventListener('keydown', e => { if (e.key === 'Enter') addTool(); });
+  const text = input('', { placeholder: `Message to ${first(w.name)}, for example gate code or parking`, ariaLabel: 'Message to the service person' });
+  const send = () => { const v = text.value.trim(); if (!v) return; j.thread.push({ from: 'agent', text: v, at: Date.now(), seenAt: 0 }); log(j, `Message to ${w.name}: ${v}`, 'message'); commit(); };
+  text.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  const box = el('div', { className: 'sect' }, el('h4', { textContent: `What ${first(w.name)} has been told` }),
+    j.status === 'scheduled' ? (j.ack ? el('p', { className: 'note note--ok', textContent: `${w.name} accepted the job, ${stamp(j.ack.at)}.` }) : el('p', { className: 'note note--warn', textContent: `${w.name} has not opened this job yet. Sent ${stamp(j.schedule.assignedAt || now)}.` })) : null,
+    el('ul', { className: 'tools tools--office' }, b.tools.map((t, i) => el('li', {}, el('span', { textContent: t.name }), el('span', { className: `tag tag--${t.state || 'none'}`, textContent: t.state === 'packed' ? 'Has it' : t.state === 'missing' ? 'Does not have it' : 'Not checked' }), button('✕', () => { b.tools.splice(i, 1); log(j, `Tool removed from the list: ${t.name}.`, 'tools'); commit(); }, 'btn--quiet btn--small')))),
+    b.parts.length ? el('p', { className: 'muted small', textContent: `Parts that may be needed: ${b.parts.join(', ')}.` }) : null,
+    el('div', { className: 'composer__row' }, tool, button('Add', addTool, 'btn--small')),
+    j.thread.length ? el('div', { className: 'thread thread--mini' }, j.thread.map(m => el('div', { className: `msg ${m.from === 'agent' ? 'msg--agent' : ''}` }, m.text, el('time', { textContent: m.from === 'agent' ? `${stamp(m.at)} · ${m.seenAt ? `seen ${hhmm(m.seenAt)}` : 'not seen yet'}` : `${first(w.name)} · ${stamp(m.at)}${fresh.includes(m) ? ' · new' : ''}` })))) : null,
+    el('div', { className: 'composer__row' }, text, button('Send', send, 'btn--primary btn--small')),
+    el('p', { className: 'muted small', textContent: `${first(w.name)} sees the address, the problem, the work to do, this list and these messages. Prices, the quote and payments are not sent to the phone.` }));
+  if (fresh.length) { fresh.forEach(m => { m.seenAt = now; }); save(state); }
+  return box;
 }
 
 // ---------- agent: board, customers, prices ----------
@@ -220,9 +252,11 @@ function customersTable() {
 }
 function prices() {
   const row = s => el('tr', {}, el('td', {}, Object.assign(input(s.name, { ariaLabel: 'Service name' }), { onchange(e) { s.name = e.target.value.trim() || s.name; commit(); } })), el('td', {}, Object.assign(input(s.price, { type: 'number', min: 0, ariaLabel: 'Price' }), { onchange(e) { s.price = Math.max(0, Number(e.target.value) || 0); commit(); } })), el('td', {}, Object.assign(input(s.mins, { type: 'number', min: 15, step: 15, ariaLabel: 'Minutes' }), { onchange(e) { s.mins = Math.max(15, Number(e.target.value) || 60); commit(); } })),
-    el('td', {}, Object.assign(input((s.keywords || []).join(', '), { ariaLabel: 'Words that point to this service' }), { onchange(e) { s.keywords = e.target.value.toLowerCase().split(',').map(x => x.trim()).filter(Boolean); commit(); } })));
-  return el('div', { className: 'card tablewrap' }, el('p', { className: 'muted small', style: 'margin-bottom:8px', textContent: 'Prices fill in the quote. The words in the last column are how a new WhatsApp message is matched to a service.' }), el('table', { className: 'data' }, el('thead', {}, el('tr', {}, ['Service', `Price (${state.currency})`, 'Minutes', 'Words that point to it'].map(t => el('th', { textContent: t })))), el('tbody', {}, state.services.map(row))),
-    el('div', { className: 'row', style: 'margin-top:10px' }, button('Add a service', () => { state.services.push({ id: `s${Date.now()}`, name: 'New service', price: 100, mins: 60, keywords: [] }); commit(); })));
+    el('td', {}, Object.assign(input((s.keywords || []).join(', '), { ariaLabel: 'Words that point to this service' }), { onchange(e) { s.keywords = e.target.value.toLowerCase().split(',').map(x => x.trim()).filter(Boolean); commit(); } })),
+    el('td', {}, Object.assign(input((s.tools || []).join(', '), { ariaLabel: 'Tools to bring' }), { onchange(e) { s.tools = e.target.value.split(',').map(x => x.trim()).filter(Boolean); commit(); } })),
+    el('td', {}, Object.assign(input((s.parts || []).join(', '), { ariaLabel: 'Parts that may be needed' }), { onchange(e) { s.parts = e.target.value.split(',').map(x => x.trim()).filter(Boolean); commit(); } })));
+  return el('div', { className: 'card tablewrap' }, el('p', { className: 'muted small', style: 'margin-bottom:8px', textContent: 'Prices fill in the quote. The words column is how a new WhatsApp message is matched to a service. Tools and parts become the checklist on the service person\'s phone.' }), el('table', { className: 'data' }, el('thead', {}, el('tr', {}, ['Service', `Price (${state.currency})`, 'Minutes', 'Words that point to it', 'Tools to bring', 'Parts that may be needed'].map(t => el('th', { textContent: t })))), el('tbody', {}, state.services.map(row))),
+    el('div', { className: 'row', style: 'margin-top:10px' }, button('Add a service', () => { state.services.push({ id: `s${Date.now()}`, name: 'New service', price: 100, mins: 60, keywords: [], tools: [], parts: [] }); commit(); })));
 }
 function agentView() {
   const tabs = [['inbox', 'Inbox'], ['board', 'Jobs board'], ['customers', 'Customers'], ['prices', 'Price list']];
@@ -234,6 +268,15 @@ function agentView() {
 const alertList = list => el('ul', { className: 'alerts', style: 'padding:12px' }, list.length ? list.map(x => { const b = el('button', { className: `note note--${x.tone === 'late' ? 'late' : x.tone === 'warn' ? 'warn' : 'info'}`, textContent: x.text }); b.addEventListener('click', () => { const j = jobById(x.job); if (dlg.open) dlg.close(); state.view.role = 'agent'; ui.tab = 'inbox'; ui.chat = j.customer; commit(); }); return el('li', {}, b); }) : el('li', { className: 'muted', textContent: 'Nothing needs attention.' }));
 
 // ---------- service person (phone) ----------
+// Everything shown here is read from forWorker(), which carries no prices, quote or payments.
+// The job itself is only touched to record what the service person does.
+function openWorkerJob(j) {
+  const now = Date.now(), w = worker(j.schedule.worker);
+  for (const m of j.thread) if (m.from === 'agent' && !m.seenAt) m.seenAt = now;
+  for (const e of j.extra) if (['approved', 'declined'].includes(e.status)) e.toldWorker = true;
+  if (j.ack && j.schedule.changedAt > j.ack.at) { j.ack.at = now; log(j, `${w.name} saw the new booking: ${slotText(j)}.`, 'ack', w.name); }
+  state.view.job = j.id; commit();
+}
 function workerView() {
   const w = worker(state.view.worker), now = Date.now();
   const who = select(state.workers.map(x => [x.id, `${x.name} · ${x.skill}`]), w.id, { ariaLabel: 'Service person' });
@@ -241,40 +284,66 @@ function workerView() {
   const mine = state.jobs.filter(j => j.schedule && j.schedule.worker === w.id);
   const j = mine.find(x => x.id === state.view.job);
   if (j) return el('div', { className: 'phone' }, button('← My jobs', () => { state.view.job = ''; commit(); }, 'btn--quiet'), workerJob(j, w));
+  const notices = workerNotices(state, w.id, now), tone = { new: 'info', late: 'late', soon: 'warn', changed: 'warn', message: 'info', extra: 'ok', cash: 'warn' };
   const active = mine.filter(x => ['scheduled', 'enroute', 'onsite', 'working'].includes(x.status)).sort((a, b) => slotStart(a) - slotStart(b));
   const recent = mine.filter(x => ['done', 'closed', 'revisit'].includes(x.status)).sort((a, b) => (b.doneAt || slotStart(b)) - (a.doneAt || slotStart(a))).slice(0, 5);
-  const item = x => { const c = customer(x.customer), late = x.status === 'scheduled' && slotStart(x) < now; const b = el('button', { className: 'jcard' }, el('span', { className: 'row', style: 'justify-content:space-between' }, el('strong', { textContent: `${slotText(x)}` }), late ? el('span', { className: 'pill pill--late', textContent: 'Late' }) : pill(x)), el('span', { textContent: `${x.title} · ${c.name}` }), el('span', { className: 'muted small', textContent: c.address || 'Address not given' })); b.addEventListener('click', () => { state.view.job = x.id; commit(); }); return b; };
-  return el('div', { className: 'phone' }, el('div', { className: 'card' }, field('Signed in as', who)), el('div', { className: 'card' }, el('h3', { textContent: `My jobs (${active.length})` }), active.length ? el('div', { style: 'display:grid;gap:8px' }, active.map(item)) : el('p', { className: 'muted', textContent: 'Nothing booked. New jobs appear here when the agent assigns them.' })),
+  const item = x => { const v = forWorker(x, state), late = v.status === 'scheduled' && slotStart(x) < now; const b = el('button', { className: 'jcard' }, el('span', { className: 'row', style: 'justify-content:space-between' }, el('strong', { textContent: slotText(x) }), v.status === 'scheduled' && !v.ack ? el('span', { className: 'pill pill--new', textContent: 'New, not accepted' }) : late ? el('span', { className: 'pill pill--late', textContent: 'Late' }) : pill(x)), el('span', { textContent: `${v.title} · ${v.customer.name}` }), el('span', { className: 'muted small', textContent: v.customer.address || 'Address not given' })); b.addEventListener('click', () => openWorkerJob(x)); return b; };
+  return el('div', { className: 'phone' }, el('div', { className: 'card' }, field('Signed in as', who)),
+    el('div', { className: 'card' }, el('h3', { textContent: `Notifications (${notices.length})` }), notices.length ? el('div', { className: 'notices' }, notices.map(n => { const b = el('button', { className: `note note--${tone[n.kind]}` }, el('strong', { textContent: n.text }), el('small', { textContent: n.sub })); b.addEventListener('click', () => openWorkerJob(jobById(n.job))); return b; })) : el('p', { className: 'muted', textContent: 'Nothing new. You are up to date.' }),
+      el('p', { className: 'muted small', style: 'margin-top:8px', textContent: 'In this demo a notification appears here. On a live system the same text also goes to the phone as a WhatsApp message.' })),
+    el('div', { className: 'card' }, el('h3', { textContent: `My jobs (${active.length})` }), active.length ? el('div', { style: 'display:grid;gap:8px' }, active.map(item)) : el('p', { className: 'muted', textContent: 'Nothing booked. New jobs appear here when the office assigns them.' })),
     recent.length ? el('div', { className: 'card' }, el('h3', { textContent: 'Recent' }), el('div', { style: 'display:grid;gap:8px' }, recent.map(item))) : null);
 }
 function workerJob(j, w) {
-  const c = customer(j.customer), role = 'worker', lines = j.quote ? j.quote.lines : [];
+  const v = forWorker(j, state), c = v.customer, role = 'worker', accepted = Boolean(v.ack), step = nextStep(j);
   const act = [];
-  if (can(j, 'depart', role)) act.push(button('I am on my way', () => { move(j, 'depart', `${w.name} is on the way.`, `${w.name} is on the way to you.`); commit(); }, 'btn--primary btn--big'));
+  if (v.status === 'scheduled' && !accepted) {
+    act.push(button('Accept this job', () => { j.ack = { at: Date.now(), by: w.id }; log(j, `${w.name} accepted the job.`, 'ack'); commit(); toast('Accepted. The office can see that.'); }, 'btn--primary btn--big'));
+    act.push(button('I cannot do this job', () => { const r = select(DECLINE.map(x => [x, x]), DECLINE[0]), n = input('', { placeholder: 'Anything the office should know? (optional)' }); ask('I cannot do this job', [['Reason', r], ['Note', n]], 'Send back to the office', () => { j.declined = { by: w.id, reason: r.value, at: Date.now() }; j.schedule = null; j.ack = null; j.brief = null; move(j, 'decline', `${w.name} cannot take the job: ${r.value}. ${n.value.trim()}`.trim()); state.view.job = ''; }); }, 'btn--big'));
+  }
+  if (accepted && can(j, 'depart', role)) act.push(button('I am on my way', () => { const open = v.brief ? v.brief.tools.filter(t => !t.state) : [], lacking = v.brief ? v.brief.tools.filter(t => t.state === 'missing').map(t => t.name) : []; if (open.length) return toast('First mark each tool: "Have it" or "Don\'t have".');
+    move(j, 'depart', `${w.name} is on the way.${lacking.length ? ` Left without: ${lacking.join(', ')}.` : ' All tools packed.'}`, `${w.name} is on the way to you.`); commit(); }, 'btn--primary btn--big'));
   if (can(j, 'arrive', role)) act.push(button('I have arrived', () => { move(j, 'arrive', `${w.name} arrived at the address.`, `${w.name} has arrived.`); j.visits.push({ date: isoDate(Date.now()), time: hhmm(Date.now()), worker: w.id, outcome: '', reason: '' }); commit(); }, 'btn--primary btn--big'));
   if (can(j, 'start', role)) act.push(button('Start work', () => { move(j, 'start', `${w.name} started work.`); commit(); }, 'btn--primary btn--big'));
   if (can(j, 'finish', role)) {
-    act.push(button('Work is done', () => { const name = input(c.name, { placeholder: 'Customer name' }), note = el('textarea', { placeholder: 'What was done?' }); const warn = j.photos.some(p => p.kind === 'after') ? null : el('p', { className: 'note note--warn', textContent: 'No "after" photo yet. Add one first if you can.' });
-      ask('Finish the job', [[null, warn], ['What was done', note], ['Customer who checked the work', name]], 'Mark as done', () => { if (!name.value.trim()) return 'Type the name of the customer who checked the work.'; if ((j.extra || []).some(e => e.status === 'pending')) return 'Extra work is still waiting for the customer\'s answer.';
-        j.signoff = { name: name.value.trim(), at: Date.now() }; j.doneAt = Date.now(); if (j.visits.length) j.visits[j.visits.length - 1].outcome = 'done'; move(j, 'finish', `Work done. ${note.value.trim()} Checked by ${name.value.trim()}.`.replace('  ', ' '), `The work is finished. Please rate the job: ${trackLink(j)}`); state.view.job = ''; }); }, 'btn--primary btn--big'));
-    act.push(button('Need more time', () => { const m = select([['30', '30 minutes'], ['60', '1 hour'], ['120', '2 hours']], '30'), r = input('', { placeholder: 'Why?' }); ask('Need more time', [['How much longer', m], ['Reason', r]], 'Tell the agent', () => { j.schedule.mins += Number(m.value); log(j, `Needs ${m.value} more minutes. ${r.value.trim()}`.trim(), 'delay'); say(c.id, 'system', `${w.name} needs about ${m.value} more minutes to finish.`); }); }, 'btn--big'));
-    act.push(button('Extra work needed', () => { const d = input('', { placeholder: 'What did you find?' }), p = input('', { type: 'number', min: 0, placeholder: 'Price' }); ask('Extra work needed', [['What is needed', d], [`Price (${state.currency})`, p]], 'Ask the customer', () => { if (!d.value.trim() || !(Number(p.value) > 0)) return 'Describe the work and give a price.';
-      j.extra.push({ id: `e${Date.now()}`, desc: d.value.trim(), price: Number(p.value), status: 'pending', at: Date.now() }); log(j, `Extra work needed: ${d.value.trim()}, ${money(Number(p.value))}. Waiting for the customer.`, 'extra'); say(c.id, 'agent', `${w.name} found extra work: ${d.value.trim()} for ${money(Number(p.value))}. Please approve or decline here: ${trackLink(j)}`); }); }, 'btn--big'));
+    act.push(button('Work is done', () => { const name = input(c.name, { placeholder: 'Customer name' }), note = el('textarea', { placeholder: 'What was done?' }); const warn = v.photos.some(p => p.kind === 'after') ? null : el('p', { className: 'note note--warn', textContent: 'No "after" photo yet. Add one first if you can.' });
+      ask('Finish the job', [[null, warn], ['What was done', note], ['Customer who checked the work', name]], 'Mark as done', () => { if (!name.value.trim()) return 'Type the name of the customer who checked the work.'; if (v.extra.some(e => ['pricing', 'pending'].includes(e.status))) return 'Extra work is still waiting for an answer. Ask the office.';
+        j.signoff = { name: name.value.trim(), at: Date.now() }; j.doneAt = Date.now(); if (j.visits.length) j.visits[j.visits.length - 1].outcome = 'done'; move(j, 'finish', `Work done. ${note.value.trim()} Checked by ${name.value.trim()}.`.replace('  ', ' '), `The work is finished. Please rate the job: ${trackLink(j)}`); if (!cashToCollect(j)) state.view.job = ''; }); }, 'btn--primary btn--big'));
+    act.push(button('Need more time', () => { const m = select([['30', '30 minutes'], ['60', '1 hour'], ['120', '2 hours']], '30'), r = input('', { placeholder: 'Why?' }); ask('Need more time', [['How much longer', m], ['Reason', r]], 'Tell the office', () => { j.schedule.mins += Number(m.value); log(j, `Needs ${m.value} more minutes. ${r.value.trim()}`.trim(), 'delay'); say(j.customer, 'system', `${w.name} needs about ${m.value} more minutes to finish.`); }); }, 'btn--big'));
+    act.push(button('I found extra work', () => { const d = el('textarea', { placeholder: 'What did you find, and what is needed to fix it?' }); ask('Extra work found', [['Describe it', d], [null, el('p', { className: 'muted small', textContent: 'The office sets the price and asks the customer. Do not quote a price yourself, and do not start until you see "approved" here.' })]], 'Send to the office', () => { if (d.value.trim().length < 5) return 'Describe what you found.';
+      j.extra.push({ id: `e${Date.now()}`, desc: d.value.trim(), price: 0, status: 'pricing', at: Date.now() }); log(j, `Extra work found: ${d.value.trim()}. Sent to the office for a price.`, 'extra'); }); }, 'btn--big'));
   }
-  if (can(j, 'comeAgain', role)) act.push(button('Must come again', () => { const r = select(REASONS.map(x => [x, x]), REASONS[0]), n = input('', { placeholder: 'Details for the agent' }); ask('Must come again', [['Reason', r], ['Details', n]], 'Send back to the agent', () => { j.revisitReason = r.value; if (j.visits.length) Object.assign(j.visits[j.visits.length - 1], { outcome: 'revisit', reason: r.value });
+  if (can(j, 'comeAgain', role)) act.push(button('Must come again', () => { const r = select(REASONS.map(x => [x, x]), REASONS[0]), n = input('', { placeholder: 'Details for the office' }); ask('Must come again', [['Reason', r], ['Details', n]], 'Send back to the office', () => { j.revisitReason = r.value; if (j.visits.length) Object.assign(j.visits[j.visits.length - 1], { outcome: 'revisit', reason: r.value });
     move(j, 'comeAgain', `Must come again: ${r.value}. ${n.value.trim()}`.trim(), `${w.name} needs to come back to finish the job (${r.value.toLowerCase()}). We will message you with a new time.`); state.view.job = ''; }); }, 'btn--big btn--danger'));
-  const part = () => { const n = input('', { placeholder: 'Part name' }), p = input('', { type: 'number', min: 0, placeholder: 'Cost' }); ask('Part used', [['Part', n], [`Cost (${state.currency})`, p]], 'Add', () => { if (!n.value.trim()) return 'Type the part name.'; j.parts.push({ name: n.value.trim(), cost: Number(p.value) || 0 }); log(j, `Part used: ${n.value.trim()} (${money(Number(p.value) || 0)}).`, 'part'); }); };
-  const note = () => { const n = el('textarea', { placeholder: 'Note for the agent' }); ask('Add a note', [['Note', n]], 'Save', () => { if (!n.value.trim()) return 'Type a note.'; log(j, n.value.trim()); }); };
-  const live = ['enroute', 'onsite', 'working'].includes(j.status);
-  return [el('div', { className: 'card' }, el('div', { className: 'job__head' }, el('div', {}, el('h2', { textContent: j.title }), el('div', { className: 'muted small', textContent: `${j.id} · ${slotText(j)} · ${j.schedule.mins} min` })), pill(j)),
-    el('dl', { className: 'kv', style: 'margin-top:10px' }, el('dt', { textContent: 'Customer' }), el('dd', {}, `${c.name} · `, el('a', { href: `tel:${c.phone.replace(/\s/g, '')}`, textContent: c.phone })), el('dt', { textContent: 'Address' }), el('dd', {}, c.address || 'Not given', c.address ? [' · ', el('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}`, target: '_blank', rel: 'noopener', textContent: 'Open in Maps' })] : null),
-      el('dt', { textContent: 'Problem' }), el('dd', { textContent: j.desc || 'No description' }), el('dt', { textContent: 'To do' }), el('dd', {}, lines.map(l => el('div', { textContent: `${l.name} x ${l.qty}` })), (j.extra || []).filter(e => e.status === 'approved').map(e => el('div', { textContent: `Extra (approved): ${e.desc}` })))),
-    (j.extra || []).some(e => e.status === 'pending') ? el('p', { className: 'note note--warn', style: 'margin-top:8px', textContent: 'Extra work is waiting for the customer. Do not start it until they approve.' }) : null,
-    j.revisitReason && j.status === 'scheduled' ? el('p', { className: 'note note--info', style: 'margin-top:8px', textContent: `Return visit. Last time: ${j.revisitReason}.` }) : null),
+  const part = () => { const n = input('', { placeholder: 'Part name and size' }), q = input(1, { type: 'number', min: 1 }); ask('Part used', [['Part', n], ['How many', q]], 'Add', () => { if (!n.value.trim()) return 'Type the part name.'; const qty = Math.max(1, Number(q.value) || 1); j.parts.push({ name: n.value.trim(), qty, cost: 0 }); log(j, `Part used: ${n.value.trim()} x ${qty}.`, 'part'); }); };
+  const live = ['enroute', 'onsite', 'working'].includes(v.status), canTick = accepted && ['scheduled', 'enroute'].includes(v.status);
+  const setTool = (i, st) => { const t = j.brief.tools[i]; t.state = t.state === st ? '' : st; if (t.state === 'missing') log(j, `${w.name} does not have: ${t.name}.`, 'tools'); commit(); };
+  const text = input('', { placeholder: 'Message to the office', ariaLabel: 'Message to the office' });
+  const send = () => { const m = text.value.trim(); if (!m) return; j.thread.push({ from: 'worker', text: m, at: Date.now(), seenAt: 0 }); log(j, `Message to the office: ${m}`, 'message'); commit(); };
+  text.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+  const collect = v.collect, canCollect = ['onsite', 'working', 'done'].includes(v.status);
+  const moneyCard = !accepted || ['closed', 'revisit'].includes(v.status) && collect.mode !== 'cash' ? null
+    : collect.mode === 'cash' ? el('div', { className: 'cash' }, el('span', { textContent: 'The customer is paying cash. Collect exactly:' }), el('b', { textContent: money(collect.cash) }), el('span', { textContent: 'Count it in front of the customer. Hand it in at the office the same day.' }),
+      canCollect ? button('Cash collected', () => { const amt = collect.cash; ask('Cash collected', [[null, el('p', { textContent: `Confirm you have received ${money(amt)} in cash from ${c.name}.` })]], 'Yes, I have it', () => { pay(j, 'Cash', amt, Date.now(), w.id); log(j, `${w.name} collected ${money(amt)} in cash.`, 'payment'); say(j.customer, 'system', `Payment received: ${money(amt)} in cash. Thank you.`); if (j.status === 'done') state.view.job = ''; }); }, 'btn--primary btn--big') : el('span', { textContent: 'You can confirm the cash once you have arrived.' }))
+    : el('p', { className: `note note--${collect.mode === 'paid' ? 'ok' : 'info'}`, textContent: collect.mode === 'paid' ? 'Payment: already paid. Do not collect any money.' : collect.mode === 'online' ? 'Payment: the customer pays online. Do not collect any money.' : 'Payment: the customer has not chosen how to pay. Do not collect any money. If they want to pay cash, ask them to tell the office.' });
+  return [el('div', { className: 'card', style: 'display:grid;gap:10px' }, el('div', { className: 'job__head' }, el('div', {}, el('h2', { textContent: v.title }), el('div', { className: 'muted small', textContent: `${v.id} · ${slotText(j)} · ${v.schedule.mins} min` })), pill(j)),
+    step ? el('p', { className: 'note note--info next', textContent: `Next: ${step}` }) : null,
+    el('dl', { className: 'kv' }, el('dt', { textContent: 'Customer' }), el('dd', {}, `${c.name} · `, el('a', { href: `tel:${c.phone.replace(/\s/g, '')}`, textContent: c.phone })), el('dt', { textContent: 'Address' }), el('dd', {}, c.address || 'Not given', c.address ? [' · ', el('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}`, target: '_blank', rel: 'noopener', textContent: 'Open in Maps' })] : null),
+      el('dt', { textContent: 'Problem' }), el('dd', { textContent: v.desc || 'No description' }), el('dt', { textContent: 'To do' }), el('dd', {}, v.todo.map(l => el('div', { textContent: `${l.name} x ${l.qty}` })), v.extra.filter(e => e.status === 'approved').map(e => el('div', { textContent: `Extra (approved): ${e.desc}` })))),
+    v.extra.filter(e => e.status !== 'approved').map(e => el('p', { className: `note note--${e.status === 'declined' ? 'late' : 'warn'}`, textContent: e.status === 'declined' ? `Extra work declined by the customer, do not do it: ${e.desc}` : e.status === 'pricing' ? `Extra work sent to the office, waiting for a price: ${e.desc}. Do not start it.` : `Extra work is with the customer for approval: ${e.desc}. Do not start it.` })),
+    v.revisitReason && v.status === 'scheduled' ? el('p', { className: 'note note--info', textContent: `Return visit. Last time: ${v.revisitReason}.` }) : null),
+    el('div', { className: 'card', style: 'display:grid;gap:8px' }, el('h3', { textContent: 'From the office' }), v.thread.length ? el('div', { className: 'thread thread--mini' }, v.thread.map(m => el('div', { className: `msg ${m.from === 'worker' ? 'msg--agent' : ''}` }, m.text, el('time', { textContent: `${m.from === 'worker' ? 'You' : 'Office'} · ${stamp(m.at)}` })))) : el('p', { className: 'muted small', textContent: 'No special instructions for this job.' }),
+      OPEN.has(v.status) ? el('div', { className: 'composer__row' }, text, button('Send', send, 'btn--primary')) : null),
+    v.brief ? el('div', { className: 'card', style: 'display:grid;gap:8px' }, el('h3', { textContent: 'Tools to bring' }), v.brief.tools.length ? el('ul', { className: 'tools' }, v.brief.tools.map((t, i) => el('li', {}, el('span', { textContent: t.name }),
+        canTick ? [Object.assign(el('button', { type: 'button', className: `tick ${t.state === 'packed' ? 'is-yes' : ''}`, textContent: 'Have it' }), { onclick() { setTool(i, 'packed'); } }), Object.assign(el('button', { type: 'button', className: `tick ${t.state === 'missing' ? 'is-no' : ''}`, textContent: 'Don\'t have' }), { onclick() { setTool(i, 'missing'); } })]
+          : el('span', { className: `tag tag--${t.state || 'none'}`, textContent: t.state === 'packed' ? 'Packed' : t.state === 'missing' ? 'Not with you' : 'Not checked' })))) : el('p', { className: 'muted small', textContent: 'No tools listed for this job.' }),
+      v.brief.parts.length ? el('p', { className: 'small', textContent: `Parts you may need: ${v.brief.parts.join(', ')}.` }) : null,
+      v.status === 'scheduled' && !accepted ? el('p', { className: 'muted small', textContent: 'Accept the job to tick the list.' }) : canTick ? el('p', { className: 'muted small', textContent: '"Don\'t have" tells the office straight away, so they can send the tool or move the job.' }) : null) : null,
     act.length ? el('div', { className: 'card', style: 'display:grid;gap:8px' }, act) : null,
+    moneyCard,
     el('div', { className: 'card' }, el('h3', { textContent: 'Photos' }), photoStrip(j), live ? el('div', { className: 'row', style: 'margin-top:8px' }, button('Add "before" photo', () => addPhoto(j, 'before')), button('Add "after" photo', () => addPhoto(j, 'after'))) : null),
-    live ? el('div', { className: 'card' }, el('h3', { textContent: 'Parts and notes' }), j.parts.length ? el('p', { className: 'small', textContent: j.parts.map(p => `${p.name} (${money(p.cost)})`).join(', ') }) : el('p', { className: 'muted small', textContent: 'No parts recorded.' }), el('div', { className: 'row', style: 'margin-top:8px' }, button('Add a part', part), button('Add a note', note))) : null,
-    el('div', { className: 'card' }, el('h3', { textContent: 'Record' }), timeline(j))];
+    live ? el('div', { className: 'card' }, el('h3', { textContent: 'Parts used' }), v.parts.length ? el('p', { className: 'small', textContent: v.parts.map(p => `${p.name} x ${p.qty}`).join(', ') }) : el('p', { className: 'muted small', textContent: 'No parts recorded.' }), el('div', { className: 'row', style: 'margin-top:8px' }, button('Add a part', part))) : null,
+    el('div', { className: 'card' }, el('h3', { textContent: 'Record' }), timeline(v.record))];
 }
 
 // ---------- customer tracking page ----------
@@ -292,9 +361,16 @@ function customerView() {
   if (j.quote) blocks.push(el('div', { className: 'card' }, el('h3', { textContent: 'Your quote' }), el('table', { className: 'lines' }, el('tbody', {}, j.quote.lines.map(l => el('tr', {}, el('td', { textContent: `${l.name} x ${l.qty}` }), el('td', { className: 'num', textContent: money(l.qty * l.price) }))), (j.extra || []).filter(e => e.status === 'approved').map(e => el('tr', {}, el('td', { textContent: `Extra: ${e.desc}` }), el('td', { className: 'num', textContent: money(e.price) }))))),
     el('div', { className: 'total', style: 'margin-top:8px' }, el('span', { textContent: 'Total' }), el('span', { textContent: money(jobTotal(j)) })),
     can(j, 'accept', role) ? button('Accept the quote', () => { j.quote.acceptedAt = Date.now(); move(j, 'accept', 'Customer accepted the quote on the tracking page.'); log(j, 'Accepted on the tracking page.', 'status', c.name); say(c.id, 'customer', 'I accept the quote.'); commit(); toast('Thank you. We will book your visit now.'); }, 'btn--primary btn--big') : null,
-    ['done', 'closed'].includes(j.status) ? el('p', { className: `note note--${j.payment.status === 'paid' ? 'ok' : 'warn'}`, style: 'margin-top:8px', textContent: j.payment.status === 'paid' ? `Paid by ${j.payment.method.toLowerCase()}. Thank you.` : `${money(jobTotal(j))} to pay. You can pay the service person or the office.` }) : null));
+    null));
+  if (j.quote && !['new', 'quoted', 'cancelled'].includes(j.status)) { const p = j.payment, owes = due(j), wn = w ? first(w.name) : 'the service person';
+    const online = () => openDialog('Pay online', el('div', { className: 'form' }, el('p', { textContent: `Amount: ${money(owes)}` }), el('p', { className: 'note note--info', textContent: 'This is a demo. No card details are asked for or kept. A live version opens a secure page from a payment provider here.' }),
+      el('div', { className: 'row', style: 'justify-content:flex-end' }, button('Cancel', () => dlg.close()), button(`Pay ${money(owes)} (demo)`, () => { p.choice = 'online'; pay(j, 'Online', owes, Date.now()); log(j, `Paid ${money(owes)} online.`, 'payment', c.name); say(c.id, 'system', `Payment received: ${money(owes)} online. Thank you.`); dlg.close(); commit(); toast('Payment received. Thank you.'); }, 'btn--primary'))));
+    blocks.push(el('div', { className: 'card', style: 'display:grid;gap:8px' }, el('h3', { textContent: 'Payment' }),
+      owes <= 0 ? el('p', { className: 'note note--ok', textContent: `Paid in full by ${p.method.toLowerCase()}. Thank you.` }) : [el('p', { textContent: `${money(owes)} to pay.${p.amount ? ` ${money(p.amount)} already received.` : ''}` }),
+        p.choice === 'cash' ? [el('p', { className: 'note note--info', textContent: `You chose cash. Please pay ${wn} ${money(owes)} when the work is finished. They will confirm it on their phone.` }), button('Pay online instead', online)]
+          : [button('Pay online now', online, 'btn--primary btn--big'), button(`No card? Pay cash to ${wn}`, () => { p.choice = 'cash'; log(j, 'Customer chose to pay cash to the service person.', 'payment', c.name); say(c.id, 'customer', 'I will pay in cash.'); commit(); toast('Noted. Please keep the exact amount ready.'); }, 'btn--big')]])); }
   for (const e of (j.extra || []).filter(x => x.status === 'pending')) blocks.push(el('div', { className: 'card' }, el('h3', { textContent: 'Extra work found' }), el('p', { textContent: `${w ? w.name : 'The service person'} found: ${e.desc}. Price: ${money(e.price)}.` }), el('div', { className: 'row', style: 'margin-top:10px' },
-    button('Approve', () => { e.status = 'approved'; log(j, `Customer approved extra work: ${e.desc}, ${money(e.price)}.`, 'extra', c.name); say(c.id, 'customer', `Approved: ${e.desc}.`); commit(); }, 'btn--primary'), button('Decline', () => { e.status = 'declined'; log(j, `Customer declined extra work: ${e.desc}.`, 'extra', c.name); say(c.id, 'customer', `Declined: ${e.desc}.`); commit(); }))));
+    button('Approve', () => { e.status = 'approved'; settle(j); log(j, `Customer approved extra work: ${e.desc}, ${money(e.price)}.`, 'price', c.name); log(j, `Customer approved the extra work: ${e.desc}.`, 'extra', c.name); say(c.id, 'customer', `Approved: ${e.desc}.`); commit(); }, 'btn--primary'), button('Decline', () => { e.status = 'declined'; log(j, `Customer declined extra work: ${e.desc}.`, 'extra', c.name); say(c.id, 'customer', `Declined: ${e.desc}.`); commit(); }))));
   if (j.photos.length) blocks.push(el('div', { className: 'card' }, el('h3', { textContent: 'Photos of the work' }), photoStrip(j)));
   if (['done', 'closed'].includes(j.status)) { let stars = j.rating ? j.rating.stars : 0; const comment = input(j.rating ? j.rating.comment : '', { placeholder: 'Anything to add? (optional)' }); const row = el('div', { className: 'stars', role: 'group', ariaLabel: 'Rating' }); const draw = () => row.replaceChildren(...[1, 2, 3, 4, 5].map(n => { const b = el('button', { type: 'button', textContent: '★', className: n <= stars ? 'is-on' : '', ariaLabel: `${n} star${n === 1 ? '' : 's'}` }); b.addEventListener('click', () => { stars = n; draw(); }); return b; })); draw();
     blocks.push(el('div', { className: 'card', style: 'display:grid;gap:8px' }, el('h3', { textContent: j.rating ? 'Your rating' : 'How did we do?' }), row, comment, button(j.rating ? 'Update rating' : 'Send rating', () => { if (!stars) return toast('Choose 1 to 5 stars.'); j.rating = { stars, comment: comment.value.trim(), at: Date.now() }; log(j, `Customer rated the job ${stars} out of 5.${comment.value.trim() ? ` "${comment.value.trim()}"` : ''}`, 'rating', c.name); commit(); toast('Thank you for the rating.'); }, 'btn--primary'))); }
@@ -320,9 +396,11 @@ const ROLES = [['agent', 'Agent desk'], ['worker', 'Service person'], ['customer
 function render() {
   $('company').textContent = state.company;
   document.title = `${state.company} · Service Desk`;
-  $('roles').replaceChildren(...ROLES.map(([k, t]) => { const b = el('button', { textContent: t, className: state.view.role === k ? 'is-on' : '' }); b.setAttribute('aria-pressed', state.view.role === k); b.addEventListener('click', () => { state.view.role = k; if (k !== 'customer') state.view.job = ''; commit(); window.scrollTo(0, 0); }); return b; }));
+  const unread = workerNotices(state, state.view.worker, Date.now()).length;
+  $('roles').replaceChildren(...ROLES.map(([k, t]) => { const b = el('button', { textContent: k === 'worker' && unread ? `${t} (${unread})` : t, className: state.view.role === k ? 'is-on' : '' }); b.setAttribute('aria-pressed', state.view.role === k); b.addEventListener('click', () => { state.view.role = k; if (k !== 'customer') state.view.job = ''; commit(); window.scrollTo(0, 0); }); return b; }));
   const v = state.view.role;
   $('app').replaceChildren(...[v === 'worker' ? workerView() : v === 'customer' ? customerView() : v === 'manager' ? managerView() : agentView()].flat());
+  requestAnimationFrame(() => document.querySelectorAll('.thread--mini').forEach(t => { t.scrollTop = t.scrollHeight; }));
 }
 $('btn-reset').addEventListener('click', e => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Click again to reset'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Reset demo'; }, 4000); return; } state = reset(); ui.chat = ''; ui.tab = 'inbox'; delete b.dataset.sure; b.textContent = 'Reset demo'; commit(); toast('Demo data restored.'); });
 // a customer's tracking link opens straight on their job

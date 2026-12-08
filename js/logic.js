@@ -5,13 +5,15 @@ export const STAGES = [['new', 'New request'], ['quoted', 'Quote sent'], ['confi
 export const stageName = s => (STAGES.find(x => x[0] === s) || ['', s])[1];
 export const OPEN = new Set(['new', 'quoted', 'confirmed', 'scheduled', 'enroute', 'onsite', 'working', 'revisit', 'done']);
 export const REASONS = ['Tools not available', 'Part needs to be bought', 'Customer not at home', 'No access to the area', 'Job is bigger than quoted', 'Ran out of time'];
-export const PAY = ['Cash', 'Card', 'Bank transfer'];
+export const PAY = ['Cash', 'Card', 'Bank transfer', 'Online'];
+export const DECLINE = ['Already on another job at that time', 'Not well today', 'Too far to reach in time', 'Not my kind of work'];
 
 /** What each role may do at each stage. The page only shows a button when this allows it. */
 const MOVES = {
   quote:      { role: 'agent', from: ['new', 'quoted'], to: 'quoted' },
   accept:     { role: 'customer', from: ['quoted'], to: 'confirmed' },
   schedule:   { role: 'agent', from: ['confirmed', 'scheduled', 'revisit'], to: 'scheduled' },
+  decline:    { role: 'worker', from: ['scheduled'], to: 'confirmed' },
   depart:     { role: 'worker', from: ['scheduled'], to: 'enroute' },
   arrive:     { role: 'worker', from: ['enroute'], to: 'onsite' },
   start:      { role: 'worker', from: ['onsite'], to: 'working' },
@@ -51,6 +53,19 @@ export function missing(customer, job) {
 export const linesTotal = lines => lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
 /** Quote plus the extra work the customer has approved. */
 export function jobTotal(job) { return linesTotal(job.quote ? job.quote.lines : []) + (job.extra || []).filter(e => e.status === 'approved').reduce((a, e) => a + e.price, 0); }
+/** What the customer still owes: the total less what has been paid so far. */
+export const due = job => Math.max(0, Math.round((jobTotal(job) - ((job.payment && job.payment.amount) || 0)) * 100) / 100);
+/** Record money received and work out whether the job is now paid in full. */
+export function pay(job, method, amount, at, heldBy = '') {
+  const p = job.payment;
+  p.amount = Math.round(((p.amount || 0) + amount) * 100) / 100; p.method = method; p.at = at;
+  if (heldBy) p.held = { by: heldBy, amount: Math.round((((p.held && p.held.amount) || 0) + amount) * 100) / 100, at };
+  return settle(job);
+}
+/** Keep the paid flag in step with the total, for example after extra work is approved. */
+export function settle(job) { const p = job.payment; p.status = jobTotal(job) > 0 && due(job) <= 0 ? 'paid' : p.amount > 0 ? 'part' : 'unpaid'; return job; }
+/** Cash the service person must take at the door. Zero unless the customer chose cash and still owes money. */
+export const cashToCollect = job => (job.payment && job.payment.choice === 'cash' ? due(job) : 0);
 export const partsCost = job => (job.parts || []).reduce((a, p) => a + (Number(p.cost) || 0), 0);
 
 /** Other jobs that overlap a slot for the same service person. */
@@ -76,10 +91,17 @@ export function alerts(state, now) {
     if (j.status === 'scheduled' && a !== null && now > a - 30 * 60e3 && now < a) out.push({ tone: 'warn', job: j.id, text: `${who}: starts in ${Math.max(1, Math.round((a - now) / 60e3))} minutes and ${name(j.schedule.worker)} has not left yet.` });
     if (j.status === 'scheduled' && a !== null && now >= a) out.push({ tone: 'late', job: j.id, text: `${who}: was due to start at ${j.schedule.time} and ${name(j.schedule.worker)} has not left.` });
     if (['enroute', 'onsite', 'working'].includes(j.status) && b !== null && now > b + 15 * 60e3) out.push({ tone: 'late', job: j.id, text: `${who}: running ${Math.round((now - b) / 60e3)} minutes past its slot.` });
+    if (j.status === 'scheduled' && !j.ack && j.schedule.assignedAt && now - j.schedule.assignedAt > 15 * 60e3 && (a === null || now < a)) out.push({ tone: 'warn', job: j.id, text: `${who}: ${name(j.schedule.worker)} has not accepted the job, ${Math.round((now - j.schedule.assignedAt) / 60e3)} minutes after it was assigned.` });
+    const lacking = j.brief && OPEN.has(j.status) && !['done'].includes(j.status) ? j.brief.tools.filter(t => t.state === 'missing').map(t => t.name) : [];
+    if (lacking.length && j.schedule) out.push({ tone: 'warn', job: j.id, text: `${who}: ${name(j.schedule.worker)} does not have ${lacking.join(', ')}.` });
+    if ((j.thread || []).some(m => m.from === 'worker' && !m.seenAt) && j.schedule) out.push({ tone: 'info', job: j.id, text: `${who}: new message from ${name(j.schedule.worker)}.` });
     if (j.status === 'revisit') out.push({ tone: 'warn', job: j.id, text: `${who}: needs another visit (${j.revisitReason || 'no reason given'}). Book it.` });
+    if ((j.extra || []).some(e => e.status === 'pricing')) out.push({ tone: 'late', job: j.id, text: `${who}: ${j.schedule ? name(j.schedule.worker) : 'The service person'} found extra work on site. Price it and ask the customer.` });
+    if (j.payment && j.payment.held) out.push({ tone: 'warn', job: j.id, text: `${who}: ${name(j.payment.held.by)} is holding ${state.currency} ${j.payment.held.amount} in cash. Mark it when it is handed in.` });
+    if (j.declined && j.status === 'confirmed') out.push({ tone: 'late', job: j.id, text: `${who}: ${name(j.declined.by)} cannot take the job (${j.declined.reason}). Assign someone else.` });
     if ((j.extra || []).some(e => e.status === 'pending')) out.push({ tone: 'warn', job: j.id, text: `${who}: extra work is waiting for the customer's approval.` });
     if (j.status === 'done') out.push({ tone: 'info', job: j.id, text: `${who}: work is done. Check the photos and close the job.` });
-    if (['done', 'closed'].includes(j.status) && (!j.payment || j.payment.status !== 'paid') && jobTotal(j) > 0 && j.doneAt && now - j.doneAt > 24 * 3600e3) out.push({ tone: 'warn', job: j.id, text: `${who}: finished over a day ago and still unpaid.` });
+    if (['done', 'closed'].includes(j.status) && due(j) > 0 && j.doneAt && now - j.doneAt > 24 * 3600e3) out.push({ tone: 'warn', job: j.id, text: `${who}: finished over a day ago and still unpaid.` });
   }
   const rank = { late: 0, warn: 1, info: 2 };
   return out.sort((x, y) => rank[x.tone] - rank[y.tone]);
@@ -109,4 +131,72 @@ export function metrics(state, now) {
 }
 
 /** A new record with every field present, so the rest of the code never has to check for gaps. */
-export const blankJob = () => ({ id: '', customer: '', service: '', title: '', desc: '', status: 'new', createdAt: 0, agent: '', quote: null, schedule: null, extra: [], parts: [], photos: [], visits: [], signoff: null, payment: { status: 'unpaid', method: '', amount: 0, at: 0 }, rating: null, timeline: [], revisitReason: '', doneAt: 0, closedAt: 0 });
+export const blankJob = () => ({ id: '', customer: '', service: '', title: '', desc: '', status: 'new', createdAt: 0, agent: '', quote: null, schedule: null, ack: null, brief: null, thread: [], extra: [], parts: [], photos: [], visits: [], signoff: null, payment: { status: 'unpaid', choice: '', method: '', amount: 0, at: 0, held: null }, declined: null, rating: null, timeline: [], revisitReason: '', doneAt: 0, closedAt: 0 });
+
+/** Tools to bring and parts that may be needed, taken from the job's service and from every priced line that matches a service. */
+export function toolsFor(job, services) {
+  const picked = new Map();
+  const take = s => { if (s) picked.set(s.id, s); };
+  take(services.find(s => s.id === job.service));
+  for (const l of (job.quote ? job.quote.lines : [])) take(services.find(s => s.name.toLowerCase() === String(l.name).toLowerCase()));
+  const uniq = key => [...new Set([...picked.values()].flatMap(s => s[key] || []))];
+  return { tools: uniq('tools'), parts: uniq('parts') };
+}
+/** The checklist a service person works through. Ticks made earlier are kept when the list is rebuilt. */
+export function makeBrief(job, services, old = null) {
+  const { tools, parts } = toolsFor(job, services), was = new Map((old ? old.tools : []).map(t => [t.name, t]));
+  const extra = (old ? old.tools : []).filter(t => t.added && !tools.includes(t.name));
+  return { tools: [...tools.map(name => ({ name, state: was.has(name) ? was.get(name).state : '' })), ...extra], parts };
+}
+/** What the service person still has to do before the work itself, in order. */
+export function nextStep(job) {
+  if (job.status === 'scheduled' && !job.ack) return 'Read the job and accept it.';
+  if (job.status === 'scheduled' && job.brief && job.brief.tools.some(t => !t.state)) return 'Check the tools list and tick what you have packed.';
+  if (job.status === 'scheduled') return 'Press "I am on my way" when you leave.';
+  if (job.status === 'enroute') return 'Press "I have arrived" at the door.';
+  if (job.status === 'onsite') return 'Take a "before" photo, then press "Start work".';
+  if (job.status === 'working') return 'Do the work. Take an "after" photo before you finish.';
+  if (job.status === 'revisit') return 'Waiting for the office to book the next visit.';
+  return '';
+}
+/** Everything a service person should be told about, newest and most urgent first. kind: new, late, soon, changed, message, extra. */
+export function workerNotices(state, workerId, now) {
+  const out = [], cust = id => (state.customers.find(c => c.id === id) || { name: 'Customer' }).name;
+  for (const j of state.jobs) {
+    if (!j.schedule || j.schedule.worker !== workerId) continue;
+    const a = slotStart(j), label = `${j.title} for ${cust(j.customer)}`;
+    if (j.status === 'scheduled' && !j.ack) out.push({ kind: 'new', job: j.id, rank: 0, text: `New job: ${label}.`, sub: `${j.schedule.date} at ${j.schedule.time}. Open it to read the details and accept.` });
+    if (j.status === 'scheduled' && j.ack && a !== null && now >= a) out.push({ kind: 'late', job: j.id, rank: 1, text: `You should be at ${label} now.`, sub: `It was due to start at ${j.schedule.time}. Press "I am on my way" or tell the office.` });
+    if (j.status === 'scheduled' && j.ack && a !== null && now < a && a - now <= 60 * 60e3) out.push({ kind: 'soon', job: j.id, rank: 2, text: `Leave soon: ${label} starts in ${Math.max(1, Math.round((a - now) / 60e3))} minutes.`, sub: 'Check your tools before you go.' });
+    if (j.status === 'scheduled' && j.ack && j.schedule.changedAt > j.ack.at) out.push({ kind: 'changed', job: j.id, rank: 2, text: `Booking changed: ${label}.`, sub: `Now ${j.schedule.date} at ${j.schedule.time}. Open it to confirm.` });
+    const unread = (j.thread || []).filter(m => m.from === 'agent' && !m.seenAt);
+    if (unread.length && OPEN.has(j.status)) out.push({ kind: 'message', job: j.id, rank: 3, text: `Message from the office about ${label}.`, sub: unread[unread.length - 1].text });
+    if (j.status === 'done' && cashToCollect(j) > 0) out.push({ kind: 'cash', job: j.id, rank: 1, text: `Cash to collect: ${label}.`, sub: 'Open the job to see how much.' });
+    for (const e of (j.extra || [])) if (['approved', 'declined'].includes(e.status) && !e.toldWorker && ['onsite', 'working'].includes(j.status)) out.push({ kind: 'extra', job: j.id, rank: 1, text: `Customer ${e.status} the extra work on ${label}.`, sub: e.desc });
+  }
+  return out.sort((x, y) => x.rank - y.rank);
+}
+
+/** Record entries that mention money. They never reach the service person's phone. */
+const MONEY_KINDS = new Set(['quote', 'payment', 'price']);
+/**
+ * The only copy of a job the service person's screen is given.
+ * It is built field by field, so prices, the quote, totals, part costs and payments cannot leak through by accident.
+ * The one figure it can carry is the cash to collect, and only when the customer chose to pay cash.
+ */
+export function forWorker(job, state) {
+  const c = state.customers.find(x => x.id === job.customer) || { name: 'Customer', phone: '', address: '' };
+  const mentionsMoney = new RegExp(`${state.currency}\\s?\\d`, 'i');
+  const cash = cashToCollect(job), owes = due(job);
+  return {
+    id: job.id, title: job.title, desc: job.desc, status: job.status, revisitReason: job.revisitReason, doneAt: job.doneAt,
+    schedule: job.schedule ? { ...job.schedule } : null, ack: job.ack, brief: job.brief, thread: job.thread || [],
+    customer: { name: c.name, phone: c.phone, address: c.address },
+    todo: (job.quote ? job.quote.lines : []).map(l => ({ name: l.name, qty: l.qty })),
+    extra: (job.extra || []).map(e => ({ id: e.id, desc: e.desc, status: e.status })),
+    parts: (job.parts || []).map(p => ({ name: p.name, qty: p.qty || 1 })),
+    photos: job.photos || [], visits: job.visits || [], signoff: job.signoff,
+    record: (job.timeline || []).filter(t => !MONEY_KINDS.has(t.kind) && !mentionsMoney.test(t.text)).map(t => ({ at: t.at, who: t.who, text: t.text })),
+    collect: cash > 0 ? { mode: 'cash', cash } : owes <= 0 && jobTotal(job) > 0 ? { mode: 'paid' } : job.payment && job.payment.choice === 'online' ? { mode: 'online' } : { mode: 'wait' }
+  };
+}
