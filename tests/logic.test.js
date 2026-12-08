@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { can, moveTo, detectService, missing, jobTotal, linesTotal, clashes, isRepeat, alerts, metrics, slotStart, blankJob, stageName } from '../js/logic.js';
+import { sampleData } from '../js/sample.js';
+
+const services = [{ id: 's1', name: 'Bulb or light change', keywords: ['bulb', 'light', 'lamp', 'tube light'] }, { id: 's2', name: 'Blocked drain', keywords: ['blocked', 'blockage', 'drain', 'clogged', 'water not going'] }, { id: 's3', name: 'AC service', keywords: ['ac', 'air conditioner', 'cooling'] }];
+test('works out the service from a customer message', () => {
+  assert.equal(detectService('Hi, two bulbs in my kitchen stopped working', services).id, 's1');
+  assert.equal(detectService('There is a water blockage in the bathroom drain!', services).id, 's2');
+  assert.equal(detectService('my AC is not cooling', services).id, 's3');
+  assert.equal(detectService('hello are you open', services), null);
+});
+test('lists what is still missing before a quote', () => {
+  const m = missing({ name: 'Customer 0501', address: '' }, { service: '', desc: 'leak' });
+  assert.equal(m.length, 4);
+  assert.deepEqual(missing({ name: 'Sara', address: 'Flat 2, Karama' }, { service: 's1', desc: 'Two kitchen bulbs are out' }), []);
+});
+test('each role can only make its own moves', () => {
+  const j = { ...blankJob(), status: 'quoted' };
+  assert.ok(can(j, 'accept', 'customer')); assert.ok(!can(j, 'accept', 'agent')); assert.ok(!can(j, 'depart', 'worker'));
+  j.status = 'working';
+  assert.ok(can(j, 'finish', 'worker')); assert.ok(can(j, 'comeAgain', 'worker')); assert.ok(!can(j, 'close', 'agent'));
+  j.status = 'done';
+  assert.ok(can(j, 'close', 'agent')); assert.ok(can(j, 'reopen', 'agent')); assert.equal(moveTo('close'), 'closed');
+  assert.equal(stageName('revisit'), 'Must come again');
+});
+test('totals include only approved extra work', () => {
+  const j = { quote: { lines: [{ name: 'Bulb change', qty: 2, price: 35 }, { name: 'Call-out', qty: 1, price: 50 }] }, extra: [{ price: 80, status: 'approved' }, { price: 500, status: 'pending' }, { price: 40, status: 'declined' }] };
+  assert.equal(linesTotal(j.quote.lines), 120); assert.equal(jobTotal(j), 200);
+});
+test('finds booking clashes for the same service person', () => {
+  const jobs = [{ id: 'J1', status: 'scheduled', schedule: { worker: 'w1', date: '2026-12-10', time: '10:00', mins: 60 } }, { id: 'J2', status: 'done', schedule: { worker: 'w1', date: '2026-12-10', time: '12:00', mins: 60 } }];
+  assert.equal(clashes(jobs, 'w1', '2026-12-10', '10:30', 60).length, 1);
+  assert.equal(clashes(jobs, 'w1', '2026-12-10', '11:00', 60).length, 0);   // starts as the other ends
+  assert.equal(clashes(jobs, 'w2', '2026-12-10', '10:30', 60).length, 0);
+  assert.equal(clashes(jobs, 'w1', '2026-12-10', '12:30', 30).length, 0);   // a finished job does not block
+  assert.equal(clashes(jobs, 'w1', '2026-12-10', '10:30', 60, 'J1').length, 0);
+});
+test('flags a call-back within 30 days', () => {
+  const day = 86400e3, jobs = [{ id: 'a', customer: 'C1', service: 's1', createdAt: 0, doneAt: 1 * day }, { id: 'b', customer: 'C1', service: 's1', createdAt: 10 * day }, { id: 'c', customer: 'C1', service: 's2', createdAt: 10 * day }, { id: 'd', customer: 'C1', service: 's1', createdAt: 60 * day }];
+  assert.ok(isRepeat(jobs[1], jobs)); assert.ok(!isRepeat(jobs[2], jobs)); assert.ok(!isRepeat(jobs[3], jobs));
+});
+test('alerts and metrics on the sample data', () => {
+  const now = new Date(2026, 11, 9, 11, 0).getTime(), s = sampleData(now);
+  const a = alerts(s, now);
+  assert.ok(a.length >= 4);
+  assert.ok(a.some(x => x.tone === 'late'));
+  assert.ok(a.some(x => /nobody is assigned/.test(x.text)));
+  assert.ok(a.some(x => /extra work/.test(x.text)));
+  assert.ok(a.findIndex(x => x.tone === 'late') < a.findIndex(x => x.tone === 'info'));
+  const m = metrics(s, now);
+  assert.ok(m.open > 0 && m.doneWeek > 0 && m.billed >= m.paid && m.byWorker.length === s.workers.length);
+  assert.ok(m.firstTime > 0 && m.firstTime <= 1); assert.ok(m.rating >= 1 && m.rating <= 5);
+  assert.ok(s.jobs.every(j => s.customers.some(c => c.id === j.customer)));
+  assert.ok(s.jobs.filter(j => j.schedule).every(j => slotStart(j) !== null && s.workers.some(w => w.id === j.schedule.worker)));
+});

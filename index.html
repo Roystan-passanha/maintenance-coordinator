@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Service Desk</title>
+  <meta name="description" content="Job coordination for a maintenance company: customer chat, quotes, scheduling, field updates, photos and a full record of every job.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%230f766e'/><path d='M20 44l16-16m4-12a9 9 0 0 0-8 12L18 42l4 4 14-14a9 9 0 0 0 12-8l-6 5-5-5 5-6z' fill='white'/></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="brand__mark" aria-hidden="true"></span><div><strong id="company">Service Desk</strong><span class="muted small">Service Desk</span></div></div>
+    <nav class="roles" id="roles" aria-label="View as"></nav>
+    <button class="btn btn--quiet btn--small" id="btn-reset">Reset demo</button>
+  </header>
+  <p class="banner" id="banner">Demo with made-up customers. The WhatsApp chat is simulated: use "New enquiry" and "Customer says" to play the customer's side. Switch roles at the top to see what each person sees.</p>
+  <main id="app" class="app"></main>
+  <dialog id="dlg" aria-labelledby="dlg-title"><div class="dlg__head"><h2 id="dlg-title"></h2><button class="btn btn--quiet btn--small" id="dlg-x">Close</button></div><div id="dlg-body" class="dlg__body"></div></dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <input type="file" id="photo-file" accept="image/*" hidden>
+  <footer class="foot muted small">Built by Roystan Passanha. Demo data is saved in this browser only. <a href="https://github.com/Roystan-passanha/service-desk">Source code</a></footer>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "service-desk",
+  "version": "1.0.0",
+  "description": "Job coordination for a maintenance company: customer chat, quotes, scheduling, field updates and records",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test tests/*.test.js" }
+}
