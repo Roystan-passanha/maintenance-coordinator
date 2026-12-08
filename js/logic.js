@@ -183,15 +183,18 @@ const MONEY_KINDS = new Set(['quote', 'payment', 'price']);
  * The only copy of a job the service person's screen is given.
  * It is built field by field, so prices, the quote, totals, part costs and payments cannot leak through by accident.
  * The one figure it can carry is the cash to collect, and only when the customer chose to pay cash.
+ * Of the customer it carries the name and the address and nothing else: no phone number, no chat, no history.
+ * Anything more has to be asked of the agent who assigned the job.
  */
 export function forWorker(job, state) {
-  const c = state.customers.find(x => x.id === job.customer) || { name: 'Customer', phone: '', address: '' };
+  const c = state.customers.find(x => x.id === job.customer) || { name: 'Customer', address: '' };
   const mentionsMoney = new RegExp(`${state.currency}\\s?\\d`, 'i');
   const cash = cashToCollect(job), owes = due(job);
   return {
     id: job.id, title: job.title, desc: job.desc, status: job.status, revisitReason: job.revisitReason, doneAt: job.doneAt,
     schedule: job.schedule ? { ...job.schedule } : null, ack: job.ack, brief: job.brief, thread: job.thread || [],
-    customer: { name: c.name, phone: c.phone, address: c.address },
+    customer: { name: c.name, address: c.address },
+    agent: ((state.agents || []).find(a => a.id === job.agent) || { name: 'The office' }).name,
     todo: (job.quote ? job.quote.lines : []).map(l => ({ name: l.name, qty: l.qty })),
     extra: (job.extra || []).map(e => ({ id: e.id, desc: e.desc, status: e.status })),
     parts: (job.parts || []).map(p => ({ name: p.name, qty: p.qty || 1 })),

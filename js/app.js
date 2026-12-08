@@ -5,7 +5,7 @@ import { load, save, reset } from './store.js';
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) n.append(k); return n; };
 let state = load();
-const ui = { tab: 'inbox', chat: '', enquiry: 0 };
+const ui = { tab: 'inbox', chat: '', enquiry: 0, lock: '', track: '' };
 
 // ---------- lookups and small helpers ----------
 const customer = id => state.customers.find(c => c.id === id);
@@ -234,7 +234,7 @@ function briefPanel(j) {
     el('div', { className: 'composer__row' }, tool, button('Add', addTool, 'btn--small')),
     j.thread.length ? el('div', { className: 'thread thread--mini' }, j.thread.map(m => el('div', { className: `msg ${m.from === 'agent' ? 'msg--agent' : ''}` }, m.text, el('time', { textContent: m.from === 'agent' ? `${stamp(m.at)} · ${m.seenAt ? `seen ${hhmm(m.seenAt)}` : 'not seen yet'}` : `${first(w.name)} · ${stamp(m.at)}${fresh.includes(m) ? ' · new' : ''}` })))) : null,
     el('div', { className: 'composer__row' }, text, button('Send', send, 'btn--primary btn--small')),
-    el('p', { className: 'muted small', textContent: `${first(w.name)} sees the address, the problem, the work to do, this list and these messages. Prices, the quote and payments are not sent to the phone.` }));
+    el('p', { className: 'muted small', textContent: `${first(w.name)} sees the customer's name and address, the problem, the work to do, this list and these messages. The phone number, the chat, prices and payments stay with you.` }));
   if (fresh.length) { fresh.forEach(m => { m.seenAt = now; }); save(state); }
   return box;
 }
@@ -258,12 +258,30 @@ function prices() {
   return el('div', { className: 'card tablewrap' }, el('p', { className: 'muted small', style: 'margin-bottom:8px', textContent: 'Prices fill in the quote. The words column is how a new WhatsApp message is matched to a service. Tools and parts become the checklist on the service person\'s phone.' }), el('table', { className: 'data' }, el('thead', {}, el('tr', {}, ['Service', `Price (${state.currency})`, 'Minutes', 'Words that point to it', 'Tools to bring', 'Parts that may be needed'].map(t => el('th', { textContent: t })))), el('tbody', {}, state.services.map(row))),
     el('div', { className: 'row', style: 'margin-top:10px' }, button('Add a service', () => { state.services.push({ id: `s${Date.now()}`, name: 'New service', price: 100, mins: 60, keywords: [], tools: [], parts: [] }); commit(); })));
 }
+const TABS = [['inbox', 'Inbox'], ['list', 'Jobs list'], ['board', 'Jobs board'], ['team', 'Team'], ['customers', 'Customers'], ['prices', 'Price list']];
+const openJob = j => { ui.chat = j.customer; ui.tab = 'inbox'; render(); };
+const personLink = w => `${location.origin}${location.pathname}#me=${w.id}-${w.key}`;
+const face = (name, cls = '') => el('span', { className: `avatar ${cls}`, textContent: String(name || '?').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase(), title: name });
+/** Every job as rows, grouped the way the agent works through them. */
+function jobsList() {
+  const groups = [['Needs you now', ['new', 'confirmed', 'revisit', 'done']], ['Waiting for the customer', ['quoted']], ['Booked and in the field', ['scheduled', 'enroute', 'onsite', 'working']], ['Closed', ['closed', 'cancelled']]];
+  const row = j => { const c = customer(j.customer), w = j.schedule ? worker(j.schedule.worker) : null, owes = j.quote ? due(j) : 0;
+    const tr = el('tr', { className: 'click', tabIndex: 0 }, el('td', {}, el('span', { className: `check ${['done', 'closed'].includes(j.status) ? 'is-done' : ''}`, ariaHidden: 'true' }), el('strong', { textContent: j.title }), el('span', { className: 'muted small', textContent: ` ${j.id}` })), el('td', { textContent: c.name }), el('td', {}, w ? [face(w.name, 'avatar--sm'), ` ${w.name}`] : el('span', { className: 'muted', textContent: 'Nobody yet' })), el('td', { textContent: j.schedule ? slotText(j) : `Opened ${day(j.createdAt)}` }), el('td', {}, pill(j)), el('td', { className: 'num', textContent: !j.quote ? '' : owes > 0 ? money(owes) : 'Paid' }));
+    tr.addEventListener('click', () => openJob(j)); tr.addEventListener('keydown', e => { if (e.key === 'Enter') openJob(j); }); return tr; };
+  return el('div', { className: 'sheet tablewrap' }, el('table', { className: 'data list' }, el('thead', {}, el('tr', {}, ['Job', 'Customer', 'Service person', 'When', 'Stage', 'To pay'].map(t => el('th', { textContent: t })))),
+    groups.map(([name, stages]) => { const list = state.jobs.filter(j => stages.includes(j.status)).sort((a, b) => (slotStart(b) || b.createdAt) - (slotStart(a) || a.createdAt)); return list.length ? el('tbody', {}, el('tr', { className: 'group' }, el('td', { colSpan: 6, textContent: `${name} (${list.length})` })), list.map(row)) : null; })));
+}
+/** The service people: what each has on, whether they accepted, and their private phone link. */
+function teamView() {
+  const now = Date.now();
+  return el('div', { className: 'team' }, state.workers.map(w => { const mine = state.jobs.filter(j => j.schedule && j.schedule.worker === w.id && ['scheduled', 'enroute', 'onsite', 'working'].includes(j.status)).sort((a, b) => slotStart(a) - slotStart(b)), wait = workerNotices(state, w.id, now).length, link = personLink(w);
+    return el('section', { className: 'card' }, el('div', { className: 'person' }, face(w.name), el('div', {}, el('strong', { textContent: w.name }), el('div', { className: 'muted small', textContent: `${w.skill} · ${mine.length} open job${mine.length === 1 ? '' : 's'}${wait ? ` · ${wait} notification${wait === 1 ? '' : 's'} not opened` : ''}` }))),
+      mine.length ? el('div', { className: 'rows' }, mine.map(j => { const unread = j.thread.filter(m => m.from === 'worker' && !m.seenAt).length; const b = el('button', { className: 'rowbtn' }, el('span', {}, el('strong', { textContent: j.title }), el('span', { className: 'muted small', textContent: ` ${customer(j.customer).name} · ${slotText(j)}` })), el('span', { className: 'row' }, unread ? el('span', { className: 'pill pill--late', textContent: `${unread} new message${unread === 1 ? '' : 's'}` }) : null, j.status === 'scheduled' && !j.ack ? el('span', { className: 'pill pill--new', textContent: 'Not accepted' }) : pill(j))); b.addEventListener('click', () => openJob(j)); return b; })) : el('p', { className: 'muted small', textContent: 'No open jobs.' }),
+      el('div', { className: 'row' }, button('Copy phone link', async () => { try { await navigator.clipboard.writeText(link); toast(`Link for ${w.name} copied. It opens only ${w.name}'s jobs.`); } catch (e) { toast(link); } }, 'btn--small'), el('a', { className: 'small', href: link, target: '_blank', rel: 'noopener', textContent: `Open ${first(w.name)}'s phone view` }))); }),
+    el('p', { className: 'muted small', style: 'grid-column:1/-1', textContent: 'Each service person gets their own link. It opens their jobs only, with no menu, no other people and no customer phone numbers. To message someone, open one of their jobs.' }));
+}
 function agentView() {
-  const tabs = [['inbox', 'Inbox'], ['board', 'Jobs board'], ['customers', 'Customers'], ['prices', 'Price list']];
-  const a = alerts(state, Date.now());
-  const bar = el('div', { className: 'tabs' }, tabs.map(([k, t]) => { const b = el('button', { textContent: t, className: ui.tab === k ? 'is-on' : '' }); b.addEventListener('click', () => { ui.tab = k; render(); }); return b; }), el('span', { className: 'spacer' }),
-    a.length ? Object.assign(el('button', { className: `pill pill--${a[0].tone === 'info' ? 'quoted' : a[0].tone}`, textContent: `${a.length} need${a.length === 1 ? 's' : ''} attention`, style: 'border:0;cursor:pointer' }), { onclick() { openDialog('Needs attention', alertList(a)); } }) : null);
-  return [bar, ui.tab === 'board' ? board() : ui.tab === 'customers' ? customersTable() : ui.tab === 'prices' ? prices() : inbox()];
+  return [ui.tab === 'list' ? jobsList() : ui.tab === 'board' ? board() : ui.tab === 'team' ? teamView() : ui.tab === 'customers' ? customersTable() : ui.tab === 'prices' ? prices() : inbox()];
 }
 const alertList = list => el('ul', { className: 'alerts', style: 'padding:12px' }, list.length ? list.map(x => { const b = el('button', { className: `note note--${x.tone === 'late' ? 'late' : x.tone === 'warn' ? 'warn' : 'info'}`, textContent: x.text }); b.addEventListener('click', () => { const j = jobById(x.job); if (dlg.open) dlg.close(); state.view.role = 'agent'; ui.tab = 'inbox'; ui.chat = j.customer; commit(); }); return el('li', {}, b); }) : el('li', { className: 'muted', textContent: 'Nothing needs attention.' }));
 
@@ -279,8 +297,6 @@ function openWorkerJob(j) {
 }
 function workerView() {
   const w = worker(state.view.worker), now = Date.now();
-  const who = select(state.workers.map(x => [x.id, `${x.name} · ${x.skill}`]), w.id, { ariaLabel: 'Service person' });
-  who.addEventListener('change', () => { state.view.worker = who.value; state.view.job = ''; commit(); });
   const mine = state.jobs.filter(j => j.schedule && j.schedule.worker === w.id);
   const j = mine.find(x => x.id === state.view.job);
   if (j) return el('div', { className: 'phone' }, button('← My jobs', () => { state.view.job = ''; commit(); }, 'btn--quiet'), workerJob(j, w));
@@ -288,7 +304,7 @@ function workerView() {
   const active = mine.filter(x => ['scheduled', 'enroute', 'onsite', 'working'].includes(x.status)).sort((a, b) => slotStart(a) - slotStart(b));
   const recent = mine.filter(x => ['done', 'closed', 'revisit'].includes(x.status)).sort((a, b) => (b.doneAt || slotStart(b)) - (a.doneAt || slotStart(a))).slice(0, 5);
   const item = x => { const v = forWorker(x, state), late = v.status === 'scheduled' && slotStart(x) < now; const b = el('button', { className: 'jcard' }, el('span', { className: 'row', style: 'justify-content:space-between' }, el('strong', { textContent: slotText(x) }), v.status === 'scheduled' && !v.ack ? el('span', { className: 'pill pill--new', textContent: 'New, not accepted' }) : late ? el('span', { className: 'pill pill--late', textContent: 'Late' }) : pill(x)), el('span', { textContent: `${v.title} · ${v.customer.name}` }), el('span', { className: 'muted small', textContent: v.customer.address || 'Address not given' })); b.addEventListener('click', () => openWorkerJob(x)); return b; };
-  return el('div', { className: 'phone' }, el('div', { className: 'card' }, field('Signed in as', who)),
+  return el('div', { className: 'phone' }, el('div', { className: 'hello' }, el('h2', { textContent: `Hello ${first(w.name)}` }), el('p', { className: 'muted', textContent: `${day(now)} · ${active.length} job${active.length === 1 ? '' : 's'} to do · ${w.skill}` })),
     el('div', { className: 'card' }, el('h3', { textContent: `Notifications (${notices.length})` }), notices.length ? el('div', { className: 'notices' }, notices.map(n => { const b = el('button', { className: `note note--${tone[n.kind]}` }, el('strong', { textContent: n.text }), el('small', { textContent: n.sub })); b.addEventListener('click', () => openWorkerJob(jobById(n.job))); return b; })) : el('p', { className: 'muted', textContent: 'Nothing new. You are up to date.' }),
       el('p', { className: 'muted small', style: 'margin-top:8px', textContent: 'In this demo a notification appears here. On a live system the same text also goes to the phone as a WhatsApp message.' })),
     el('div', { className: 'card' }, el('h3', { textContent: `My jobs (${active.length})` }), active.length ? el('div', { style: 'display:grid;gap:8px' }, active.map(item)) : el('p', { className: 'muted', textContent: 'Nothing booked. New jobs appear here when the office assigns them.' })),
@@ -318,21 +334,21 @@ function workerJob(j, w) {
   const part = () => { const n = input('', { placeholder: 'Part name and size' }), q = input(1, { type: 'number', min: 1 }); ask('Part used', [['Part', n], ['How many', q]], 'Add', () => { if (!n.value.trim()) return 'Type the part name.'; const qty = Math.max(1, Number(q.value) || 1); j.parts.push({ name: n.value.trim(), qty, cost: 0 }); log(j, `Part used: ${n.value.trim()} x ${qty}.`, 'part'); }); };
   const live = ['enroute', 'onsite', 'working'].includes(v.status), canTick = accepted && ['scheduled', 'enroute'].includes(v.status);
   const setTool = (i, st) => { const t = j.brief.tools[i]; t.state = t.state === st ? '' : st; if (t.state === 'missing') log(j, `${w.name} does not have: ${t.name}.`, 'tools'); commit(); };
-  const text = input('', { placeholder: 'Message to the office', ariaLabel: 'Message to the office' });
+  const text = input('', { placeholder: `Message to ${first(v.agent)}`, ariaLabel: 'Message to the office' });
   const send = () => { const m = text.value.trim(); if (!m) return; j.thread.push({ from: 'worker', text: m, at: Date.now(), seenAt: 0 }); log(j, `Message to the office: ${m}`, 'message'); commit(); };
   text.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
   const collect = v.collect, canCollect = ['onsite', 'working', 'done'].includes(v.status);
   const moneyCard = !accepted || ['closed', 'revisit'].includes(v.status) && collect.mode !== 'cash' ? null
     : collect.mode === 'cash' ? el('div', { className: 'cash' }, el('span', { textContent: 'The customer is paying cash. Collect exactly:' }), el('b', { textContent: money(collect.cash) }), el('span', { textContent: 'Count it in front of the customer. Hand it in at the office the same day.' }),
       canCollect ? button('Cash collected', () => { const amt = collect.cash; ask('Cash collected', [[null, el('p', { textContent: `Confirm you have received ${money(amt)} in cash from ${c.name}.` })]], 'Yes, I have it', () => { pay(j, 'Cash', amt, Date.now(), w.id); log(j, `${w.name} collected ${money(amt)} in cash.`, 'payment'); say(j.customer, 'system', `Payment received: ${money(amt)} in cash. Thank you.`); if (j.status === 'done') state.view.job = ''; }); }, 'btn--primary btn--big') : el('span', { textContent: 'You can confirm the cash once you have arrived.' }))
-    : el('p', { className: `note note--${collect.mode === 'paid' ? 'ok' : 'info'}`, textContent: collect.mode === 'paid' ? 'Payment: already paid. Do not collect any money.' : collect.mode === 'online' ? 'Payment: the customer pays online. Do not collect any money.' : 'Payment: the customer has not chosen how to pay. Do not collect any money. If they want to pay cash, ask them to tell the office.' });
+    : el('p', { className: `note note--${collect.mode === 'paid' ? 'ok' : 'info'}`, textContent: collect.mode === 'paid' ? 'Payment: already paid. Do not collect any money.' : collect.mode === 'online' ? 'Payment: the customer pays online. Do not collect any money.' : 'Payment: the customer has not chosen how to pay. Do not collect any money. If they want to pay cash, message your agent.' });
   return [el('div', { className: 'card', style: 'display:grid;gap:10px' }, el('div', { className: 'job__head' }, el('div', {}, el('h2', { textContent: v.title }), el('div', { className: 'muted small', textContent: `${v.id} · ${slotText(j)} · ${v.schedule.mins} min` })), pill(j)),
     step ? el('p', { className: 'note note--info next', textContent: `Next: ${step}` }) : null,
-    el('dl', { className: 'kv' }, el('dt', { textContent: 'Customer' }), el('dd', {}, `${c.name} · `, el('a', { href: `tel:${c.phone.replace(/\s/g, '')}`, textContent: c.phone })), el('dt', { textContent: 'Address' }), el('dd', {}, c.address || 'Not given', c.address ? [' · ', el('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}`, target: '_blank', rel: 'noopener', textContent: 'Open in Maps' })] : null),
-      el('dt', { textContent: 'Problem' }), el('dd', { textContent: v.desc || 'No description' }), el('dt', { textContent: 'To do' }), el('dd', {}, v.todo.map(l => el('div', { textContent: `${l.name} x ${l.qty}` })), v.extra.filter(e => e.status === 'approved').map(e => el('div', { textContent: `Extra (approved): ${e.desc}` })))),
+    el('dl', { className: 'kv' }, el('dt', { textContent: 'Customer' }), el('dd', { textContent: c.name }), el('dt', { textContent: 'Address' }), el('dd', {}, c.address || 'Not given', c.address ? [' · ', el('a', { href: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(c.address)}`, target: '_blank', rel: 'noopener', textContent: 'Open in Maps' })] : null),
+      el('dt', { textContent: 'Problem' }), el('dd', { textContent: v.desc || 'No description' }), el('dt', { textContent: 'Your agent' }), el('dd', { textContent: `${v.agent}. Ask ${first(v.agent)} for anything else you need.` }), el('dt', { textContent: 'To do' }), el('dd', {}, v.todo.map(l => el('div', { textContent: `${l.name} x ${l.qty}` })), v.extra.filter(e => e.status === 'approved').map(e => el('div', { textContent: `Extra (approved): ${e.desc}` })))),
     v.extra.filter(e => e.status !== 'approved').map(e => el('p', { className: `note note--${e.status === 'declined' ? 'late' : 'warn'}`, textContent: e.status === 'declined' ? `Extra work declined by the customer, do not do it: ${e.desc}` : e.status === 'pricing' ? `Extra work sent to the office, waiting for a price: ${e.desc}. Do not start it.` : `Extra work is with the customer for approval: ${e.desc}. Do not start it.` })),
     v.revisitReason && v.status === 'scheduled' ? el('p', { className: 'note note--info', textContent: `Return visit. Last time: ${v.revisitReason}.` }) : null),
-    el('div', { className: 'card', style: 'display:grid;gap:8px' }, el('h3', { textContent: 'From the office' }), v.thread.length ? el('div', { className: 'thread thread--mini' }, v.thread.map(m => el('div', { className: `msg ${m.from === 'worker' ? 'msg--agent' : ''}` }, m.text, el('time', { textContent: `${m.from === 'worker' ? 'You' : 'Office'} · ${stamp(m.at)}` })))) : el('p', { className: 'muted small', textContent: 'No special instructions for this job.' }),
+    el('div', { className: 'card', style: 'display:grid;gap:8px' }, el('h3', { textContent: `Messages with ${first(v.agent)} (your agent)` }), v.thread.length ? el('div', { className: 'thread thread--mini' }, v.thread.map(m => el('div', { className: `msg ${m.from === 'worker' ? 'msg--agent' : ''}` }, m.text, el('time', { textContent: `${m.from === 'worker' ? 'You' : first(v.agent)} · ${stamp(m.at)}` })))) : el('p', { className: 'muted small', textContent: `No special instructions. Need the gate code, a contact on site or anything else? Ask ${first(v.agent)} here.` }),
       OPEN.has(v.status) ? el('div', { className: 'composer__row' }, text, button('Send', send, 'btn--primary')) : null),
     v.brief ? el('div', { className: 'card', style: 'display:grid;gap:8px' }, el('h3', { textContent: 'Tools to bring' }), v.brief.tools.length ? el('ul', { className: 'tools' }, v.brief.tools.map((t, i) => el('li', {}, el('span', { textContent: t.name }),
         canTick ? [Object.assign(el('button', { type: 'button', className: `tick ${t.state === 'packed' ? 'is-yes' : ''}`, textContent: 'Have it' }), { onclick() { setTool(i, 'packed'); } }), Object.assign(el('button', { type: 'button', className: `tick ${t.state === 'missing' ? 'is-no' : ''}`, textContent: 'Don\'t have' }), { onclick() { setTool(i, 'missing'); } })]
@@ -349,7 +365,7 @@ function workerJob(j, w) {
 // ---------- customer tracking page ----------
 function customerView() {
   const jobs = [...state.jobs].sort((a, b) => b.createdAt - a.createdAt);
-  let j = jobById(state.view.job) || jobs.find(x => ['quoted', 'working'].includes(x.status)) || jobs[0];
+  let j = jobById(ui.track) || jobById(state.view.job) || jobs.find(x => ['quoted', 'working'].includes(x.status)) || jobs[0];
   const pick = select(jobs.map(x => [x.id, `${x.id} · ${customer(x.customer).name} · ${stageName(x.status)}`]), j.id, { ariaLabel: 'Job' });
   pick.addEventListener('change', () => { state.view.job = pick.value; commit(); });
   const c = customer(j.customer), role = 'customer', w = j.schedule ? worker(j.schedule.worker) : null;
@@ -374,7 +390,7 @@ function customerView() {
   if (j.photos.length) blocks.push(el('div', { className: 'card' }, el('h3', { textContent: 'Photos of the work' }), photoStrip(j)));
   if (['done', 'closed'].includes(j.status)) { let stars = j.rating ? j.rating.stars : 0; const comment = input(j.rating ? j.rating.comment : '', { placeholder: 'Anything to add? (optional)' }); const row = el('div', { className: 'stars', role: 'group', ariaLabel: 'Rating' }); const draw = () => row.replaceChildren(...[1, 2, 3, 4, 5].map(n => { const b = el('button', { type: 'button', textContent: '★', className: n <= stars ? 'is-on' : '', ariaLabel: `${n} star${n === 1 ? '' : 's'}` }); b.addEventListener('click', () => { stars = n; draw(); }); return b; })); draw();
     blocks.push(el('div', { className: 'card', style: 'display:grid;gap:8px' }, el('h3', { textContent: j.rating ? 'Your rating' : 'How did we do?' }), row, comment, button(j.rating ? 'Update rating' : 'Send rating', () => { if (!stars) return toast('Choose 1 to 5 stars.'); j.rating = { stars, comment: comment.value.trim(), at: Date.now() }; log(j, `Customer rated the job ${stars} out of 5.${comment.value.trim() ? ` "${comment.value.trim()}"` : ''}`, 'rating', c.name); commit(); toast('Thank you for the rating.'); }, 'btn--primary'))); }
-  return el('div', { className: 'phone' }, el('div', { className: 'card' }, field('Demo: which customer\'s tracking page', pick), el('p', { className: 'muted small', style: 'margin-top:6px', textContent: 'A real customer gets a link to one job only and never sees this box.' })), blocks);
+  return el('div', { className: 'phone' }, ui.track ? null : el('div', { className: 'card' }, field('Demo: which customer\'s tracking page', pick), el('p', { className: 'muted small', style: 'margin-top:6px', textContent: 'A real customer gets a link to one job only and never sees this box.' })), blocks);
 }
 
 // ---------- manager ----------
@@ -394,15 +410,27 @@ function managerView() {
 // ---------- shell ----------
 const ROLES = [['agent', 'Agent desk'], ['worker', 'Service person'], ['customer', 'Customer'], ['manager', 'Manager']];
 function render() {
+  const v = state.view.role, locked = Boolean(ui.lock || ui.track), now = Date.now();
+  document.body.classList.toggle('is-locked', locked);
   $('company').textContent = state.company;
   document.title = `${state.company} · Service Desk`;
-  const unread = workerNotices(state, state.view.worker, Date.now()).length;
-  $('roles').replaceChildren(...ROLES.map(([k, t]) => { const b = el('button', { textContent: k === 'worker' && unread ? `${t} (${unread})` : t, className: state.view.role === k ? 'is-on' : '' }); b.setAttribute('aria-pressed', state.view.role === k); b.addEventListener('click', () => { state.view.role = k; if (k !== 'customer') state.view.job = ''; commit(); window.scrollTo(0, 0); }); return b; }));
-  const v = state.view.role;
+  const unread = workerNotices(state, state.view.worker, now).length, a = v === 'agent' || v === 'manager' ? alerts(state, now) : [];
+  const navBtn = (text, on, fn, count = 0) => { const b = el('button', { className: on ? 'is-on' : '' }, el('span', { textContent: text }), count ? el('span', { className: 'count', textContent: count }) : null); b.setAttribute('aria-pressed', on); b.addEventListener('click', fn); return b; };
+  $('nav-wrap').hidden = v !== 'agent';
+  $('nav').replaceChildren(...TABS.map(([k, t]) => navBtn(t, v === 'agent' && ui.tab === k, () => { ui.tab = k; render(); window.scrollTo(0, 0); }, k === 'inbox' ? state.jobs.filter(j => j.status === 'new').length : 0)));
+  $('roles').replaceChildren(...ROLES.map(([k, t]) => navBtn(t, v === k, () => { state.view.role = k; if (k !== 'customer') state.view.job = ''; commit(); window.scrollTo(0, 0); }, k === 'worker' ? unread : 0)));
+  const who = select(state.workers.map(x => [x.id, `${x.name} · ${x.skill}`]), state.view.worker, { ariaLabel: 'Service person' });
+  who.addEventListener('change', () => { state.view.worker = who.value; state.view.job = ''; commit(); });
+  $('whobox').replaceChildren(...(v === 'worker' && !locked ? [field('Whose phone (demo)', who)] : []));
+  $('page-title').textContent = v === 'agent' ? TABS.find(t => t[0] === ui.tab)[1] : v === 'worker' ? (locked ? state.company : `${worker(state.view.worker).name}'s phone`) : v === 'customer' ? (locked ? state.company : 'Customer tracking page') : 'Manager overview';
+  $('top-actions').replaceChildren(...[a.length ? Object.assign(el('button', { className: `bell ${a[0].tone === 'late' ? 'is-late' : ''}`, textContent: `${a.length} need${a.length === 1 ? 's' : ''} attention` }), { onclick() { openDialog('Needs attention', alertList(a)); } }) : null, v === 'customer' ? null : face(me())].filter(Boolean));
+  $('app').className = `app app--${v}${v === 'agent' ? ` app--${ui.tab}` : ''}`;
   $('app').replaceChildren(...[v === 'worker' ? workerView() : v === 'customer' ? customerView() : v === 'manager' ? managerView() : agentView()].flat());
   requestAnimationFrame(() => document.querySelectorAll('.thread--mini').forEach(t => { t.scrollTop = t.scrollHeight; }));
 }
 $('btn-reset').addEventListener('click', e => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Click again to reset'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Reset demo'; }, 4000); return; } state = reset(); ui.chat = ''; ui.tab = 'inbox'; delete b.dataset.sure; b.textContent = 'Reset demo'; commit(); toast('Demo data restored.'); });
 // a customer's tracking link opens straight on their job
-{ const m = /^#track=(J-\d+)$/.exec(location.hash); if (m && jobById(m[1])) { state.view.role = 'customer'; state.view.job = m[1]; } }
+{ const m = /^#track=(J-\d+)$/.exec(location.hash); if (m && jobById(m[1])) { state.view.role = 'customer'; state.view.job = m[1]; ui.track = m[1]; } }
+// a service person's own link opens their jobs and nothing else: no menu, no other people
+{ const m = /^#me=(\w+)-(\w+)$/.exec(location.hash), w = m && state.workers.find(x => x.id === m[1] && x.key === m[2]); if (w) { state.view.role = 'worker'; state.view.worker = w.id; state.view.job = ''; ui.lock = w.id; } }
 render();

@@ -60,3 +60,12 @@ MIT licence.
 - The customer chooses "pay online" (simulated, no card fields) or "pay cash". Only when cash is chosen does the phone show the amount to collect. Cash stays flagged at the office until it is handed in.
 
 Limit of the demo: all roles share one browser, so hiding prices is a screen rule here. A live version must apply the same `forWorker()` rule on the server, so the price is never sent to the phone at all.
+
+## Who can see and contact whom
+
+- The agent is the only person who talks to both sides: WhatsApp with the customer, job messages with the service person.
+- The service person gets the customer's name and address only. No phone number, no chat, no history. Anything else is asked of the agent who assigned the job.
+- Each service person has their own link (Team page, "Copy phone link"). It opens their jobs only, with no menu and no other people. A customer's tracking link opens one job only.
+- The link is a convenience in this demo. A live version needs a login per person and the same rules applied on the server.
+
+The layout follows the pattern of work-management tools such as Asana: dark sidebar, list and board views of the same jobs, a team page.

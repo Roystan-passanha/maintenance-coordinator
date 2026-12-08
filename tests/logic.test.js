@@ -97,6 +97,9 @@ test('the service person never receives a price, a quote or a payment', () => {
   const walk = (v, path = '') => { if (Array.isArray(v)) return v.forEach((x, i) => walk(x, `${path}[${i}]`)); if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { assert.doesNotMatch(k, banned, `key ${path}.${k}`); walk(x, `${path}.${k}`); } };
   for (const j of s.jobs) {
     const v = forWorker(j, s); walk(v);
+    assert.deepEqual(Object.keys(v.customer), ['name', 'address']);
+    assert.doesNotMatch(JSON.stringify({ ...v, photos: [] }), /05\d \d{3} \d{4}/, `a phone number in ${j.id}`);
+    assert.ok(['Nadia', 'Kevin'].includes(v.agent));
     const { collect, ...rest } = v;
     assert.doesNotMatch(JSON.stringify({ ...rest, photos: [] }), /AED\s?\d/, `money text in ${j.id}`);
     if (j.payment.choice !== 'cash') assert.equal(collect.cash, undefined, `${j.id} shows cash without the customer choosing it`);
