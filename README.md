@@ -69,3 +69,13 @@ Limit of the demo: all roles share one browser, so hiding prices is a screen rul
 - The link is a convenience in this demo. A live version needs a login per person and the same rules applied on the server.
 
 The layout follows the pattern of work-management tools such as Asana: dark sidebar, list and board views of the same jobs, a team page.
+
+## Signing in
+
+- Office staff (agents and a manager) and service people sign in with a name and a 4-digit PIN. The demo PINs are listed on the sign-in page.
+- An agent gets the desk. The manager also gets the overview and the sign-in log. A service person gets their own jobs and nothing else. Customers never sign in, they open a tracking link.
+- Five wrong PINs pause sign-in for 30 seconds. Fifteen minutes without activity signs you out.
+- Open two tabs, one as an agent and one as a service person. A change in one shows in the other, and neither overwrites the other's records.
+- Also new: search across jobs and customers, "not available today" for service people, dark and light mode.
+
+This login is a demonstration. PINs sit in the browser's storage where anyone with the page can read them. A live version must check the PIN on a server (for example Firebase or Supabase sign-in) and let the server decide what each account can read.

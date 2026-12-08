@@ -25,8 +25,8 @@ export const ENQUIRIES = [
 
 export function sampleData(now) {
   const H = 3600e3, D = 24 * H;
-  const workers = [{ id: 'w1', key: 'q7m2x9', name: 'Imran', skill: 'Plumbing', phone: '050 555 0201' }, { id: 'w2', key: 'h4t8k1', name: 'Rajesh', skill: 'Electrical', phone: '050 555 0202' }, { id: 'w3', key: 'z3p6v5', name: 'Bilal', skill: 'AC and general', phone: '050 555 0203' }, { id: 'w4', key: 'c9d2n7', name: 'Arjun', skill: 'Carpentry and painting', phone: '050 555 0204' }];
-  const agents = [{ id: 'a1', name: 'Nadia' }, { id: 'a2', name: 'Kevin' }];
+  const workers = [{ id: 'w1', pin: '1001', off: false, key: 'q7m2x9', name: 'Imran', skill: 'Plumbing', phone: '050 555 0201' }, { id: 'w2', pin: '1002', off: false, key: 'h4t8k1', name: 'Rajesh', skill: 'Electrical', phone: '050 555 0202' }, { id: 'w3', pin: '1003', off: false, key: 'z3p6v5', name: 'Bilal', skill: 'AC and general', phone: '050 555 0203' }, { id: 'w4', pin: '1004', off: false, key: 'c9d2n7', name: 'Arjun', skill: 'Carpentry and painting', phone: '050 555 0204' }];
+  const agents = [{ id: 'a1', name: 'Nadia', role: 'agent', pin: '1111' }, { id: 'a2', name: 'Kevin', role: 'agent', pin: '2222' }, { id: 'm1', name: 'Sana', role: 'manager', pin: '9999' }];
   const customers = [
     ['Sara Khan', '050 555 0101', 'Flat 804, Marina Heights, Dubai Marina'], ['Omar Haddad', '052 555 0102', 'Villa 12, Street 4, Al Barsha 1'], ['Priya Menon', '055 555 0103', 'Flat 310, Silver Tower, Business Bay'],
     ['John Mathew', '056 555 0104', 'Flat 1502, Lake View, JLT Cluster B'], ['Aisha Rahman', '050 555 0105', 'Flat 207, Al Karama Building 6, Karama'], ['Daniel Cruz', '054 555 0106', 'Flat 611, Skycourts Tower D, Dubailand'],
@@ -82,5 +82,5 @@ export function sampleData(now) {
     j.doneAt = st + x.svc.mins * 60e3; j.status = method ? 'closed' : 'done'; j.closedAt = method ? j.doneAt + H : 0; j.signoff = { name: x.c.name, at: j.doneAt }; j.rating = { stars, comment: '', at: j.doneAt + H };
     j.payment = method ? { ...j.payment, status: 'paid', choice: method === 'Cash' ? 'cash' : 'online', method, amount: x.svc.price, at: j.doneAt } : j.payment; x.log(j.doneAt, 'System', 'Work done.', 'status'); }));
 
-  return { version: 3, company: 'Demo Home Services', currency: 'AED', seq: { c: customers.length, j: n }, services: SERVICES.map(s => ({ ...s })), workers, agents, customers, chats, jobs, view: { role: 'agent', agent: 'a1', worker: 'w3', job: '' } };
+  return { version: 4, access: [], company: 'Demo Home Services', currency: 'AED', seq: { c: customers.length, j: n }, services: SERVICES.map(s => ({ ...s })), workers, agents, customers, chats, jobs, view: { role: 'agent', agent: 'a1', worker: 'w3', job: '' } };
 }

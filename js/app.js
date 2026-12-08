@@ -5,7 +5,9 @@ import { load, save, reset } from './store.js';
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); for (const k of kids.flat(Infinity)) if (k !== null && k !== undefined && k !== false) n.append(k); return n; };
 let state = load();
-const ui = { tab: 'inbox', chat: '', enquiry: 0, lock: '', track: '' };
+const ui = { tab: 'inbox', chat: '', enquiry: 0, track: '', user: null, fails: 0, lockedUntil: 0 };
+// what this tab is looking at. Kept per tab, so an agent and a service person can each be signed in side by side.
+const view = { role: 'agent', agent: 'a1', worker: 'w1', job: '' };
 
 // ---------- lookups and small helpers ----------
 const customer = id => state.customers.find(c => c.id === id);
@@ -16,7 +18,7 @@ const jobsOf = cid => state.jobs.filter(j => j.customer === cid).sort((a, b) => 
 const currentJob = cid => jobsOf(cid).find(j => OPEN.has(j.status)) || jobsOf(cid)[0] || null;
 const money = v => `${state.currency} ${(Math.round(v * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 const first = name => String(name || '').split(' ')[0];
-const me = () => (state.view.role === 'worker' ? worker(state.view.worker).name : state.view.role === 'customer' ? 'Customer' : state.agents.find(a => a.id === state.view.agent).name);
+const me = () => (view.role === 'worker' ? worker(view.worker).name : view.role === 'customer' ? 'Customer' : (state.agents.find(a => a.id === view.agent) || state.agents[0]).name);
 const day = t => { const d = new Date(t), today = isoDate(Date.now()), that = isoDate(t); return that === today ? 'Today' : that === isoDate(Date.now() - 86400e3) ? 'Yesterday' : that === isoDate(Date.now() + 86400e3) ? 'Tomorrow' : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }); };
 const stamp = t => `${day(t)}, ${hhmm(t)}`;
 const slotText = j => (j.schedule ? `${day(slotStart(j))} at ${j.schedule.time}` : 'Not booked');
@@ -25,7 +27,18 @@ const trackLink = j => `${location.origin}${location.pathname}#track=${j.id}`;
 
 let toastTimer;
 function toast(text) { $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3000); }
-function commit() { if (!save(state)) toast('This browser could not save the change. Storage may be full of photos.'); render(); }
+// Two tabs can be open at once (an agent and a service person). Before saving, anything the other tab changed
+// and this tab did not touch is taken from the other tab, record by record, so neither side overwrites the other.
+let base = {};
+const LISTS = ['jobs', 'customers', 'workers', 'services', 'agents'];
+function remember() { base = {}; for (const k of LISTS) for (const x of state[k]) base[`${k}:${x.id}`] = JSON.stringify(x); for (const [c, list] of Object.entries(state.chats)) base[`chat:${c}`] = list.length; }
+function takeIn(fresh) {
+  for (const k of LISTS) { const mine = new Map(state[k].map(x => [x.id, x])), ids = new Set(fresh[k].map(x => x.id));
+    state[k] = [...fresh[k].map(x => (mine.has(x.id) && JSON.stringify(mine.get(x.id)) !== base[`${k}:${x.id}`] ? mine.get(x.id) : x)), ...state[k].filter(x => !ids.has(x.id))]; }
+  for (const [c, list] of Object.entries(fresh.chats)) { const own = (state.chats[c] || []).slice(base[`chat:${c}`] || 0); state.chats[c] = [...list, ...own.filter(m => !list.some(x => x.at === m.at && x.text === m.text))]; }
+  state.seq = { c: Math.max(state.seq.c, fresh.seq.c), j: Math.max(state.seq.j, fresh.seq.j) }; state.access = fresh.access || [];
+}
+function commit() { if (ui.stale) { takeIn(load()); ui.stale = false; } const ok = save(state); remember(); if (!ok) toast('This browser could not save the change. Storage may be full of photos.'); render(); }
 const log = (job, text, kind = 'note', who = me()) => job.timeline.push({ at: Date.now(), who, text, kind });
 const say = (cid, from, text) => { (state.chats[cid] = state.chats[cid] || []).push({ from, text, at: Date.now() }); };
 /** Change a job's stage, record it, and tell the customer when they would want to know. */
@@ -74,7 +87,7 @@ function newEnquiry() {
   let c = state.customers.find(x => x.phone === e.phone);
   if (!c) { c = { id: `C-${pad(++state.seq.c)}`, name: e.name, phone: e.phone, address: '', createdAt: now }; state.customers.push(c); }
   const svc = detectService(e.text, state.services);
-  const j = { ...blankJob(), id: `J-${pad(++state.seq.j)}`, customer: c.id, service: svc ? svc.id : '', title: svc ? svc.name : 'New request', desc: e.text, createdAt: now, agent: state.view.agent };
+  const j = { ...blankJob(), id: `J-${pad(++state.seq.j)}`, customer: c.id, service: svc ? svc.id : '', title: svc ? svc.name : 'New request', desc: e.text, createdAt: now, agent: view.agent };
   j.timeline.push({ at: now, who: 'System', text: `Request received on WhatsApp. Job ${j.id} opened for ${c.name} (${c.id}).` + (svc ? ` Looks like: ${svc.name}.` : ''), kind: 'status' });
   state.jobs.push(j);
   say(c.id, 'customer', e.text);
@@ -172,7 +185,7 @@ function jobPanel(j) {
 
   // assign
   if (can(j, 'schedule', role) || j.schedule) {
-    const s = j.schedule || {}, wsel = select([['', 'Choose a service person'], ...state.workers.map(w => [w.id, `${w.name} · ${w.skill}`])], s.worker, { ariaLabel: 'Service person' });
+    const s = j.schedule || {}, wsel = select([['', 'Choose a service person'], ...state.workers.map(w => [w.id, `${w.name} · ${w.skill}${w.off ? ' (not available today)' : ''}`])], s.worker, { ariaLabel: 'Service person' });
     const d = input(s.date || isoDate(Date.now()), { type: 'date', ariaLabel: 'Date' }), t = input(s.time || '', { type: 'time', ariaLabel: 'Start time', step: 900 }), mins = input(s.mins || (j.service ? service(j.service).mins : 60), { type: 'number', min: 15, step: 15, ariaLabel: 'Minutes' });
     const warn = el('p', { className: 'note note--late', hidden: true });
     const check = () => { const hit = wsel.value && t.value ? clashes(state.jobs, wsel.value, d.value, t.value, Number(mins.value) || 60, j.id) : []; warn.hidden = !hit.length; if (hit.length) warn.textContent = `${worker(wsel.value).name} already has ${hit.map(h => `${h.id} at ${h.schedule.time}`).join(', ')} then. You can still book, but one of them will run late.`; };
@@ -181,7 +194,7 @@ function jobPanel(j) {
     const editable = can(j, 'schedule', role);
     for (const n of [wsel, d, t, mins]) n.disabled = !editable;
     parts.push(el('div', { className: 'sect' }, el('h4', { textContent: j.status === 'revisit' ? 'Book the next visit' : 'Assign' }), j.status === 'revisit' ? el('p', { className: 'note note--warn', textContent: `Must come again: ${j.revisitReason}.` }) : null, wsel, el('div', { className: 'grid2' }, field('Date', d), field('Start time', t)), field('Minutes allowed', mins), warn,
-      editable ? el('div', { className: 'row' }, button(j.status === 'scheduled' ? 'Change booking' : 'Assign and tell the customer', () => { if (!wsel.value || !d.value || !t.value) return toast('Choose a service person, a date and a start time.');
+      editable ? el('div', { className: 'row' }, button(j.status === 'scheduled' ? 'Change booking' : 'Assign and tell the customer', () => { if (!wsel.value || !d.value || !t.value) return toast('Choose a service person, a date and a start time.'); if (worker(wsel.value).off && d.value === isoDate(Date.now())) return toast(`${worker(wsel.value).name} marked themselves not available today. Pick someone else or another day.`);
         const was = j.schedule, at = Date.now(); j.schedule = { worker: wsel.value, date: d.value, time: t.value, mins: Number(mins.value) || 60, assignedAt: was && was.worker === wsel.value ? was.assignedAt : at, changedAt: at };
         if (!was || was.worker !== wsel.value) { j.ack = null; j.brief = makeBrief(j, state.services); } else j.brief = makeBrief(j, state.services, j.brief); j.declined = null; const w = worker(wsel.value); move(j, 'schedule', `Assigned to ${w.name} for ${slotText(j)}.`, `Booked: ${w.name} will come ${slotText(j)}. Follow the job: ${trackLink(j)}`); commit(); toast(`${w.name} has been sent ${j.id}. You will see when it is accepted.`); }, 'btn--primary')) : null));
   }
@@ -212,6 +225,7 @@ function jobPanel(j) {
         can(j, 'reopen', role) ? button('Needs another visit', () => { const r = select(REASONS.map(x => [x, x]), REASONS[0]), n = input('', { placeholder: 'What still needs doing?' }); ask('Send back for another visit', [['Reason', r], ['Note', n]], 'Reopen', () => { j.revisitReason = r.value; j.doneAt = 0; move(j, 'reopen', `Reopened for another visit: ${r.value}. ${n.value}`.trim()); }); }) : null)));
   }
   if (can(j, 'cancel', role)) parts.push(el('div', { className: 'row' }, button('Cancel this job', b => { if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Click again to cancel the job'; return; } move(j, 'cancel', 'Job cancelled by the agent.'); commit(); }, 'btn--danger btn--small'),
+    el('a', { className: 'btn btn--small', href: trackLink(j), target: '_blank', rel: 'noopener', textContent: 'Open customer page' }),
     button('Copy tracking link', async () => { try { await navigator.clipboard.writeText(trackLink(j)); toast('Tracking link copied.'); } catch (e) { toast(trackLink(j)); } }, 'btn--small')));
   parts.push(el('div', { className: 'sect' }, el('h4', { textContent: 'Full record' }), timeline(j.timeline)));
   return el('div', { className: 'job' }, parts);
@@ -275,15 +289,15 @@ function jobsList() {
 function teamView() {
   const now = Date.now();
   return el('div', { className: 'team' }, state.workers.map(w => { const mine = state.jobs.filter(j => j.schedule && j.schedule.worker === w.id && ['scheduled', 'enroute', 'onsite', 'working'].includes(j.status)).sort((a, b) => slotStart(a) - slotStart(b)), wait = workerNotices(state, w.id, now).length, link = personLink(w);
-    return el('section', { className: 'card' }, el('div', { className: 'person' }, face(w.name), el('div', {}, el('strong', { textContent: w.name }), el('div', { className: 'muted small', textContent: `${w.skill} · ${mine.length} open job${mine.length === 1 ? '' : 's'}${wait ? ` · ${wait} notification${wait === 1 ? '' : 's'} not opened` : ''}` }))),
+    return el('section', { className: 'card' }, el('div', { className: 'person' }, face(w.name), el('div', { style: 'flex:1' }, el('strong', { textContent: w.name }), el('div', { className: 'muted small', textContent: `${w.skill} · ${mine.length} open job${mine.length === 1 ? '' : 's'}${wait ? ` · ${wait} notification${wait === 1 ? '' : 's'} not opened` : ''}` })), el('span', { className: `pill ${w.off ? 'pill--late' : 'pill--done'}`, textContent: w.off ? 'Not available today' : 'Available' })),
       mine.length ? el('div', { className: 'rows' }, mine.map(j => { const unread = j.thread.filter(m => m.from === 'worker' && !m.seenAt).length; const b = el('button', { className: 'rowbtn' }, el('span', {}, el('strong', { textContent: j.title }), el('span', { className: 'muted small', textContent: ` ${customer(j.customer).name} · ${slotText(j)}` })), el('span', { className: 'row' }, unread ? el('span', { className: 'pill pill--late', textContent: `${unread} new message${unread === 1 ? '' : 's'}` }) : null, j.status === 'scheduled' && !j.ack ? el('span', { className: 'pill pill--new', textContent: 'Not accepted' }) : pill(j))); b.addEventListener('click', () => openJob(j)); return b; })) : el('p', { className: 'muted small', textContent: 'No open jobs.' }),
-      el('div', { className: 'row' }, button('Copy phone link', async () => { try { await navigator.clipboard.writeText(link); toast(`Link for ${w.name} copied. It opens only ${w.name}'s jobs.`); } catch (e) { toast(link); } }, 'btn--small'), el('a', { className: 'small', href: link, target: '_blank', rel: 'noopener', textContent: `Open ${first(w.name)}'s phone view` }))); }),
-    el('p', { className: 'muted small', style: 'grid-column:1/-1', textContent: 'Each service person gets their own link. It opens their jobs only, with no menu, no other people and no customer phone numbers. To message someone, open one of their jobs.' }));
+      el('div', { className: 'row' }, button('Copy phone link', async () => { try { await navigator.clipboard.writeText(link); toast(`Link for ${w.name} copied. It opens only ${w.name}'s jobs.`); } catch (e) { toast(link); } }, 'btn--small'), el('a', { className: 'small', href: link, target: '_blank', rel: 'noopener', textContent: `Open ${first(w.name)}'s sign-in page` }))); }),
+    el('p', { className: 'muted small', style: 'grid-column:1/-1', textContent: 'Each service person has their own link and PIN. After signing in they see their jobs only, with no menu, no other people and no customer phone numbers. To message someone, open one of their jobs.' }));
 }
 function agentView() {
   return [ui.tab === 'list' ? jobsList() : ui.tab === 'board' ? board() : ui.tab === 'team' ? teamView() : ui.tab === 'customers' ? customersTable() : ui.tab === 'prices' ? prices() : inbox()];
 }
-const alertList = list => el('ul', { className: 'alerts', style: 'padding:12px' }, list.length ? list.map(x => { const b = el('button', { className: `note note--${x.tone === 'late' ? 'late' : x.tone === 'warn' ? 'warn' : 'info'}`, textContent: x.text }); b.addEventListener('click', () => { const j = jobById(x.job); if (dlg.open) dlg.close(); state.view.role = 'agent'; ui.tab = 'inbox'; ui.chat = j.customer; commit(); }); return el('li', {}, b); }) : el('li', { className: 'muted', textContent: 'Nothing needs attention.' }));
+const alertList = list => el('ul', { className: 'alerts', style: 'padding:12px' }, list.length ? list.map(x => { const b = el('button', { className: `note note--${x.tone === 'late' ? 'late' : x.tone === 'warn' ? 'warn' : 'info'}`, textContent: x.text }); b.addEventListener('click', () => { const j = jobById(x.job); if (dlg.open) dlg.close(); view.role = 'agent'; ui.tab = 'inbox'; ui.chat = j.customer; commit(); }); return el('li', {}, b); }) : el('li', { className: 'muted', textContent: 'Nothing needs attention.' }));
 
 // ---------- service person (phone) ----------
 // Everything shown here is read from forWorker(), which carries no prices, quote or payments.
@@ -293,18 +307,19 @@ function openWorkerJob(j) {
   for (const m of j.thread) if (m.from === 'agent' && !m.seenAt) m.seenAt = now;
   for (const e of j.extra) if (['approved', 'declined'].includes(e.status)) e.toldWorker = true;
   if (j.ack && j.schedule.changedAt > j.ack.at) { j.ack.at = now; log(j, `${w.name} saw the new booking: ${slotText(j)}.`, 'ack', w.name); }
-  state.view.job = j.id; commit();
+  view.job = j.id; commit();
 }
 function workerView() {
-  const w = worker(state.view.worker), now = Date.now();
+  const w = worker(view.worker), now = Date.now();
   const mine = state.jobs.filter(j => j.schedule && j.schedule.worker === w.id);
-  const j = mine.find(x => x.id === state.view.job);
-  if (j) return el('div', { className: 'phone' }, button('← My jobs', () => { state.view.job = ''; commit(); }, 'btn--quiet'), workerJob(j, w));
+  const j = mine.find(x => x.id === view.job);
+  if (j) return el('div', { className: 'phone' }, button('← My jobs', () => { view.job = ''; commit(); }, 'btn--quiet'), workerJob(j, w));
   const notices = workerNotices(state, w.id, now), tone = { new: 'info', late: 'late', soon: 'warn', changed: 'warn', message: 'info', extra: 'ok', cash: 'warn' };
   const active = mine.filter(x => ['scheduled', 'enroute', 'onsite', 'working'].includes(x.status)).sort((a, b) => slotStart(a) - slotStart(b));
   const recent = mine.filter(x => ['done', 'closed', 'revisit'].includes(x.status)).sort((a, b) => (b.doneAt || slotStart(b)) - (a.doneAt || slotStart(a))).slice(0, 5);
   const item = x => { const v = forWorker(x, state), late = v.status === 'scheduled' && slotStart(x) < now; const b = el('button', { className: 'jcard' }, el('span', { className: 'row', style: 'justify-content:space-between' }, el('strong', { textContent: slotText(x) }), v.status === 'scheduled' && !v.ack ? el('span', { className: 'pill pill--new', textContent: 'New, not accepted' }) : late ? el('span', { className: 'pill pill--late', textContent: 'Late' }) : pill(x)), el('span', { textContent: `${v.title} · ${v.customer.name}` }), el('span', { className: 'muted small', textContent: v.customer.address || 'Address not given' })); b.addEventListener('click', () => openWorkerJob(x)); return b; };
-  return el('div', { className: 'phone' }, el('div', { className: 'hello' }, el('h2', { textContent: `Hello ${first(w.name)}` }), el('p', { className: 'muted', textContent: `${day(now)} · ${active.length} job${active.length === 1 ? '' : 's'} to do · ${w.skill}` })),
+  return el('div', { className: 'phone' }, el('div', { className: 'hello' }, el('h2', { textContent: `Hello ${first(w.name)}` }), el('p', { className: 'muted', textContent: `${day(now)} · ${active.length} job${active.length === 1 ? '' : 's'} to do · ${w.skill}` }),
+      el('div', { className: 'row', style: 'margin-top:8px' }, el('span', { className: `pill ${w.off ? 'pill--late' : 'pill--done'}`, textContent: w.off ? 'Not available today' : 'Available today' }), button(w.off ? 'I am available again' : 'I am not available today', () => { w.off = !w.off; access(w.name, w.off ? 'Marked not available today.' : 'Marked available.'); commit(); toast(w.off ? 'The office can see you are not available.' : 'The office can see you are available.'); }, 'btn--small'))),
     el('div', { className: 'card' }, el('h3', { textContent: `Notifications (${notices.length})` }), notices.length ? el('div', { className: 'notices' }, notices.map(n => { const b = el('button', { className: `note note--${tone[n.kind]}` }, el('strong', { textContent: n.text }), el('small', { textContent: n.sub })); b.addEventListener('click', () => openWorkerJob(jobById(n.job))); return b; })) : el('p', { className: 'muted', textContent: 'Nothing new. You are up to date.' }),
       el('p', { className: 'muted small', style: 'margin-top:8px', textContent: 'In this demo a notification appears here. On a live system the same text also goes to the phone as a WhatsApp message.' })),
     el('div', { className: 'card' }, el('h3', { textContent: `My jobs (${active.length})` }), active.length ? el('div', { style: 'display:grid;gap:8px' }, active.map(item)) : el('p', { className: 'muted', textContent: 'Nothing booked. New jobs appear here when the office assigns them.' })),
@@ -315,7 +330,7 @@ function workerJob(j, w) {
   const act = [];
   if (v.status === 'scheduled' && !accepted) {
     act.push(button('Accept this job', () => { j.ack = { at: Date.now(), by: w.id }; log(j, `${w.name} accepted the job.`, 'ack'); commit(); toast('Accepted. The office can see that.'); }, 'btn--primary btn--big'));
-    act.push(button('I cannot do this job', () => { const r = select(DECLINE.map(x => [x, x]), DECLINE[0]), n = input('', { placeholder: 'Anything the office should know? (optional)' }); ask('I cannot do this job', [['Reason', r], ['Note', n]], 'Send back to the office', () => { j.declined = { by: w.id, reason: r.value, at: Date.now() }; j.schedule = null; j.ack = null; j.brief = null; move(j, 'decline', `${w.name} cannot take the job: ${r.value}. ${n.value.trim()}`.trim()); state.view.job = ''; }); }, 'btn--big'));
+    act.push(button('I cannot do this job', () => { const r = select(DECLINE.map(x => [x, x]), DECLINE[0]), n = input('', { placeholder: 'Anything the office should know? (optional)' }); ask('I cannot do this job', [['Reason', r], ['Note', n]], 'Send back to the office', () => { j.declined = { by: w.id, reason: r.value, at: Date.now() }; j.schedule = null; j.ack = null; j.brief = null; move(j, 'decline', `${w.name} cannot take the job: ${r.value}. ${n.value.trim()}`.trim()); view.job = ''; }); }, 'btn--big'));
   }
   if (accepted && can(j, 'depart', role)) act.push(button('I am on my way', () => { const open = v.brief ? v.brief.tools.filter(t => !t.state) : [], lacking = v.brief ? v.brief.tools.filter(t => t.state === 'missing').map(t => t.name) : []; if (open.length) return toast('First mark each tool: "Have it" or "Don\'t have".');
     move(j, 'depart', `${w.name} is on the way.${lacking.length ? ` Left without: ${lacking.join(', ')}.` : ' All tools packed.'}`, `${w.name} is on the way to you.`); commit(); }, 'btn--primary btn--big'));
@@ -324,13 +339,13 @@ function workerJob(j, w) {
   if (can(j, 'finish', role)) {
     act.push(button('Work is done', () => { const name = input(c.name, { placeholder: 'Customer name' }), note = el('textarea', { placeholder: 'What was done?' }); const warn = v.photos.some(p => p.kind === 'after') ? null : el('p', { className: 'note note--warn', textContent: 'No "after" photo yet. Add one first if you can.' });
       ask('Finish the job', [[null, warn], ['What was done', note], ['Customer who checked the work', name]], 'Mark as done', () => { if (!name.value.trim()) return 'Type the name of the customer who checked the work.'; if (v.extra.some(e => ['pricing', 'pending'].includes(e.status))) return 'Extra work is still waiting for an answer. Ask the office.';
-        j.signoff = { name: name.value.trim(), at: Date.now() }; j.doneAt = Date.now(); if (j.visits.length) j.visits[j.visits.length - 1].outcome = 'done'; move(j, 'finish', `Work done. ${note.value.trim()} Checked by ${name.value.trim()}.`.replace('  ', ' '), `The work is finished. Please rate the job: ${trackLink(j)}`); if (!cashToCollect(j)) state.view.job = ''; }); }, 'btn--primary btn--big'));
+        j.signoff = { name: name.value.trim(), at: Date.now() }; j.doneAt = Date.now(); if (j.visits.length) j.visits[j.visits.length - 1].outcome = 'done'; move(j, 'finish', `Work done. ${note.value.trim()} Checked by ${name.value.trim()}.`.replace('  ', ' '), `The work is finished. Please rate the job: ${trackLink(j)}`); if (!cashToCollect(j)) view.job = ''; }); }, 'btn--primary btn--big'));
     act.push(button('Need more time', () => { const m = select([['30', '30 minutes'], ['60', '1 hour'], ['120', '2 hours']], '30'), r = input('', { placeholder: 'Why?' }); ask('Need more time', [['How much longer', m], ['Reason', r]], 'Tell the office', () => { j.schedule.mins += Number(m.value); log(j, `Needs ${m.value} more minutes. ${r.value.trim()}`.trim(), 'delay'); say(j.customer, 'system', `${w.name} needs about ${m.value} more minutes to finish.`); }); }, 'btn--big'));
     act.push(button('I found extra work', () => { const d = el('textarea', { placeholder: 'What did you find, and what is needed to fix it?' }); ask('Extra work found', [['Describe it', d], [null, el('p', { className: 'muted small', textContent: 'The office sets the price and asks the customer. Do not quote a price yourself, and do not start until you see "approved" here.' })]], 'Send to the office', () => { if (d.value.trim().length < 5) return 'Describe what you found.';
       j.extra.push({ id: `e${Date.now()}`, desc: d.value.trim(), price: 0, status: 'pricing', at: Date.now() }); log(j, `Extra work found: ${d.value.trim()}. Sent to the office for a price.`, 'extra'); }); }, 'btn--big'));
   }
   if (can(j, 'comeAgain', role)) act.push(button('Must come again', () => { const r = select(REASONS.map(x => [x, x]), REASONS[0]), n = input('', { placeholder: 'Details for the office' }); ask('Must come again', [['Reason', r], ['Details', n]], 'Send back to the office', () => { j.revisitReason = r.value; if (j.visits.length) Object.assign(j.visits[j.visits.length - 1], { outcome: 'revisit', reason: r.value });
-    move(j, 'comeAgain', `Must come again: ${r.value}. ${n.value.trim()}`.trim(), `${w.name} needs to come back to finish the job (${r.value.toLowerCase()}). We will message you with a new time.`); state.view.job = ''; }); }, 'btn--big btn--danger'));
+    move(j, 'comeAgain', `Must come again: ${r.value}. ${n.value.trim()}`.trim(), `${w.name} needs to come back to finish the job (${r.value.toLowerCase()}). We will message you with a new time.`); view.job = ''; }); }, 'btn--big btn--danger'));
   const part = () => { const n = input('', { placeholder: 'Part name and size' }), q = input(1, { type: 'number', min: 1 }); ask('Part used', [['Part', n], ['How many', q]], 'Add', () => { if (!n.value.trim()) return 'Type the part name.'; const qty = Math.max(1, Number(q.value) || 1); j.parts.push({ name: n.value.trim(), qty, cost: 0 }); log(j, `Part used: ${n.value.trim()} x ${qty}.`, 'part'); }); };
   const live = ['enroute', 'onsite', 'working'].includes(v.status), canTick = accepted && ['scheduled', 'enroute'].includes(v.status);
   const setTool = (i, st) => { const t = j.brief.tools[i]; t.state = t.state === st ? '' : st; if (t.state === 'missing') log(j, `${w.name} does not have: ${t.name}.`, 'tools'); commit(); };
@@ -340,7 +355,7 @@ function workerJob(j, w) {
   const collect = v.collect, canCollect = ['onsite', 'working', 'done'].includes(v.status);
   const moneyCard = !accepted || ['closed', 'revisit'].includes(v.status) && collect.mode !== 'cash' ? null
     : collect.mode === 'cash' ? el('div', { className: 'cash' }, el('span', { textContent: 'The customer is paying cash. Collect exactly:' }), el('b', { textContent: money(collect.cash) }), el('span', { textContent: 'Count it in front of the customer. Hand it in at the office the same day.' }),
-      canCollect ? button('Cash collected', () => { const amt = collect.cash; ask('Cash collected', [[null, el('p', { textContent: `Confirm you have received ${money(amt)} in cash from ${c.name}.` })]], 'Yes, I have it', () => { pay(j, 'Cash', amt, Date.now(), w.id); log(j, `${w.name} collected ${money(amt)} in cash.`, 'payment'); say(j.customer, 'system', `Payment received: ${money(amt)} in cash. Thank you.`); if (j.status === 'done') state.view.job = ''; }); }, 'btn--primary btn--big') : el('span', { textContent: 'You can confirm the cash once you have arrived.' }))
+      canCollect ? button('Cash collected', () => { const amt = collect.cash; ask('Cash collected', [[null, el('p', { textContent: `Confirm you have received ${money(amt)} in cash from ${c.name}.` })]], 'Yes, I have it', () => { pay(j, 'Cash', amt, Date.now(), w.id); log(j, `${w.name} collected ${money(amt)} in cash.`, 'payment'); say(j.customer, 'system', `Payment received: ${money(amt)} in cash. Thank you.`); if (j.status === 'done') view.job = ''; }); }, 'btn--primary btn--big') : el('span', { textContent: 'You can confirm the cash once you have arrived.' }))
     : el('p', { className: `note note--${collect.mode === 'paid' ? 'ok' : 'info'}`, textContent: collect.mode === 'paid' ? 'Payment: already paid. Do not collect any money.' : collect.mode === 'online' ? 'Payment: the customer pays online. Do not collect any money.' : 'Payment: the customer has not chosen how to pay. Do not collect any money. If they want to pay cash, message your agent.' });
   return [el('div', { className: 'card', style: 'display:grid;gap:10px' }, el('div', { className: 'job__head' }, el('div', {}, el('h2', { textContent: v.title }), el('div', { className: 'muted small', textContent: `${v.id} · ${slotText(j)} · ${v.schedule.mins} min` })), pill(j)),
     step ? el('p', { className: 'note note--info next', textContent: `Next: ${step}` }) : null,
@@ -365,9 +380,9 @@ function workerJob(j, w) {
 // ---------- customer tracking page ----------
 function customerView() {
   const jobs = [...state.jobs].sort((a, b) => b.createdAt - a.createdAt);
-  let j = jobById(ui.track) || jobById(state.view.job) || jobs.find(x => ['quoted', 'working'].includes(x.status)) || jobs[0];
+  let j = jobById(ui.track) || jobById(view.job) || jobs.find(x => ['quoted', 'working'].includes(x.status)) || jobs[0];
   const pick = select(jobs.map(x => [x.id, `${x.id} · ${customer(x.customer).name} · ${stageName(x.status)}`]), j.id, { ariaLabel: 'Job' });
-  pick.addEventListener('change', () => { state.view.job = pick.value; commit(); });
+  pick.addEventListener('change', () => { view.job = pick.value; commit(); });
   const c = customer(j.customer), role = 'customer', w = j.schedule ? worker(j.schedule.worker) : null;
   const order = ['new', 'quoted', 'confirmed', 'scheduled', 'enroute', 'working', 'done'], at = { onsite: 'working', revisit: 'scheduled', closed: 'done', cancelled: 'new' }[j.status] || j.status, idx = order.indexOf(at);
   const names = ['Request received', 'Quote sent', 'You confirmed', w ? `Booked: ${w.name}, ${slotText(j)}` : 'Visit booked', 'On the way', 'Work in progress', 'Work done'];
@@ -404,33 +419,92 @@ function managerView() {
     el('div', { className: 'cols2' }, el('div', { className: 'card' }, el('h3', { textContent: `Needs attention (${a.length})` }), alertList(a.slice(0, 10))),
       el('div', { className: 'card' }, el('h3', { textContent: 'Service people' }), el('div', { className: 'tablewrap' }, el('table', { className: 'data' }, el('thead', {}, el('tr', {}, ['Name', 'Open', 'Finished', 'Return visits', 'Rating'].map(t => el('th', { textContent: t })))), el('tbody', {}, m.byWorker.map(w => el('tr', {}, el('td', { textContent: w.name }), el('td', { textContent: w.open }), el('td', { textContent: w.done }), el('td', { textContent: w.revisits }), el('td', { textContent: w.rating === null ? 'n/a' : w.rating.toFixed(1) }))))))),
       el('div', { className: 'card' }, el('h3', { textContent: 'Jobs by service' }), bars(m.byService.map(s => ({ name: s.name, v: s.count, value: s.value })), r => `${r.v} · ${money(r.value)}`)),
-      el('div', { className: 'card' }, el('h3', { textContent: 'Jobs by stage' }), bars(m.byStage.map(s => ({ name: s.name, v: s.count })), r => r.v)))];
+      el('div', { className: 'card' }, el('h3', { textContent: 'Jobs by stage' }), bars(m.byStage.map(s => ({ name: s.name, v: s.count })), r => r.v)),
+      el('div', { className: 'card' }, el('h3', { textContent: 'Sign-ins and access' }), (state.access || []).length ? el('ul', { className: 'timeline' }, state.access.slice(0, 30).map(x => el('li', { className: x.ok ? '' : 'bad' }, `${x.who}: ${x.text}`, el('time', { textContent: stamp(x.at) })))) : el('p', { className: 'muted small', textContent: 'No sign-ins recorded yet.' })))];
 }
 
 // ---------- shell ----------
-const ROLES = [['agent', 'Agent desk'], ['worker', 'Service person'], ['customer', 'Customer'], ['manager', 'Manager']];
+// ---------- signing in ----------
+// Demo login: names and 4-digit PINs kept in this browser. It shows how access is split, it is not security.
+// A live version checks the PIN on a server (Firebase or Supabase sign-in) and the server decides what each person may read.
+const WHO_KEY = 'service-desk:who', THEME_KEY = 'service-desk:theme';
+const accounts = kind => (kind === 'worker' ? state.workers.map(w => ({ id: w.id, name: w.name, pin: w.pin, kind: 'worker', label: `${w.name} · ${w.skill}` })) : state.agents.map(a => ({ id: a.id, name: a.name, pin: a.pin, kind: a.role || 'agent', label: `${a.name} · ${a.role === 'manager' ? 'Manager' : 'Agent'}` })));
+const account = u => (u ? accounts(u.kind === 'worker' ? 'worker' : 'office').find(a => a.id === u.id) || null : null);
+const access = (who, text, ok = true) => { const fresh = load(); state.access = [{ at: Date.now(), who, text, ok }, ...(fresh.access || [])].slice(0, 60); if (ui.stale) { takeIn({ ...fresh, access: state.access }); ui.stale = false; } save(state); remember(); };
+function signIn(a) { ui.user = { kind: a.kind, id: a.id }; ui.fails = 0; try { sessionStorage.setItem(WHO_KEY, JSON.stringify(ui.user)); } catch (e) { /* stays signed in until the tab closes */ } applyUser(); access(a.name, 'Signed in.'); render(); }
+function signOut(why = 'Signed out.') { const a = account(ui.user); if (a) access(a.name, why); ui.user = null; view.job = ''; try { sessionStorage.removeItem(WHO_KEY); } catch (e) { /* nothing kept */ } if (dlg.open) dlg.close(); render(); }
+function applyUser() { const u = ui.user; if (!u) return; if (u.kind === 'worker') { view.role = 'worker'; view.worker = u.id; } else { view.role = 'agent'; view.agent = u.id; ui.tab = u.kind === 'manager' ? 'overview' : 'inbox'; } }
+function loginView() {
+  const pre = /^#me=(\w+)-(\w+)$/.exec(location.hash), mine = pre && state.workers.find(w => w.id === pre[1] && w.key === pre[2]);
+  let kind = ui.loginKind || (mine ? 'worker' : 'office');
+  const who = el('select', { ariaLabel: 'Your name' }), pin = input('', { type: 'password', inputMode: 'numeric', maxLength: 4, autocomplete: 'off', placeholder: '4-digit PIN', ariaLabel: 'PIN' }), err = el('p', { className: 'note note--late', hidden: true });
+  const fill = () => { who.replaceChildren(...accounts(kind).map(a => el('option', { value: a.id, textContent: a.label }))); if (mine && kind === 'worker') { who.value = mine.id; who.disabled = true; } else who.disabled = false; };
+  const seg = el('div', { className: 'seg', role: 'group', ariaLabel: 'Account type' }), drawSeg = () => seg.replaceChildren(...[['office', 'Office'], ['worker', 'Service person']].map(([k, t]) => { const b = el('button', { type: 'button', textContent: t, className: kind === k ? 'is-on' : '' }); b.setAttribute('aria-pressed', kind === k); b.addEventListener('click', () => { kind = ui.loginKind = k; drawSeg(); fill(); pin.value = ''; err.hidden = true; }); return b; }));
+  const go = () => { const now = Date.now(), a = accounts(kind).find(x => x.id === who.value);
+    if (ui.lockedUntil > now) { err.textContent = `Too many wrong PINs. Try again in ${Math.ceil((ui.lockedUntil - now) / 1000)} seconds.`; err.hidden = false; return; }
+    if (a && pin.value === a.pin) return signIn(a);
+    ui.fails = (ui.fails || 0) + 1; access(a ? a.name : 'Unknown', 'Wrong PIN.', false); pin.value = '';
+    if (ui.fails >= 5) { ui.lockedUntil = now + 30e3; ui.fails = 0; err.textContent = 'Too many wrong PINs. Sign-in is paused for 30 seconds.'; } else err.textContent = `That PIN is not right. ${5 - ui.fails} tries left.`;
+    err.hidden = false; };
+  pin.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  drawSeg(); fill();
+  const eg = state.jobs.find(j => j.status === 'quoted') || state.jobs[0];
+  return el('div', { className: 'login' }, el('div', { className: 'card login__card' }, el('div', { className: 'brand' }, el('span', { className: 'brand__mark', ariaHidden: 'true' }), el('div', {}, el('strong', { textContent: state.company }), el('span', { className: 'muted small', textContent: 'Service Desk' }))),
+    el('h1', { textContent: mine ? `Hello ${mine.name}, sign in` : 'Sign in' }), seg, field('Your name', who), field('PIN', pin), err, button('Sign in', go, 'btn--primary btn--big'),
+    el('p', { className: 'muted small', textContent: 'Agents see the desk. A service person sees only their own jobs. Customers do not sign in, they get a tracking link.' })),
+    el('div', { className: 'card login__card demo-logins' }, el('strong', { textContent: 'Demo logins' }), el('table', { className: 'lines' }, el('tbody', {}, [...accounts('office'), ...accounts('worker')].map(a => el('tr', {}, el('td', { textContent: a.label }), el('td', { className: 'num', textContent: a.pin }))))),
+      el('a', { href: trackLink(eg), target: '_blank', rel: 'noopener', textContent: 'Open an example customer tracking page' }), el('p', { className: 'muted small', textContent: 'Tip: sign in as an agent in one tab and a service person in another. Changes show in both.' })));
+}
+function searchBox() {
+  const q = input('', { type: 'search', placeholder: 'Search jobs, customers, phone', ariaLabel: 'Search' }), out = el('div', { className: 'search__out', hidden: true });
+  q.addEventListener('input', () => { const t = q.value.trim().toLowerCase(); if (t.length < 2) { out.hidden = true; return; }
+    const hits = state.jobs.filter(j => { const c = customer(j.customer); return [j.id, j.title, j.desc, c.name, c.phone, c.address, c.id].some(x => String(x || '').toLowerCase().includes(t)); }).sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
+    out.replaceChildren(...(hits.length ? hits.map(j => { const b = el('button', { type: 'button' }, el('span', {}, el('strong', { textContent: `${j.id} · ${j.title}` }), el('span', { className: 'muted small', textContent: ` ${customer(j.customer).name}` })), pill(j)); b.addEventListener('click', () => openJob(j)); return b; }) : [el('p', { className: 'muted small', textContent: 'Nothing found.' })])); out.hidden = false; });
+  q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; out.hidden = true; } });
+  q.addEventListener('blur', () => setTimeout(() => { out.hidden = true; }, 200));
+  return el('div', { className: 'search' }, q, out);
+}
 function render() {
-  const v = state.view.role, locked = Boolean(ui.lock || ui.track), now = Date.now();
-  document.body.classList.toggle('is-locked', locked);
+  const now = Date.now();
+  if (ui.user && !account(ui.user)) ui.user = null;
+  const v = ui.track ? 'customer' : !ui.user ? 'login' : ui.user.kind === 'worker' ? 'worker' : 'agent', office = v === 'agent', boss = office && ui.user.kind === 'manager';
+  view.role = v === 'login' ? 'agent' : v;
+  document.body.classList.toggle('is-locked', !office);
   $('company').textContent = state.company;
   document.title = `${state.company} · Service Desk`;
-  const unread = workerNotices(state, state.view.worker, now).length, a = v === 'agent' || v === 'manager' ? alerts(state, now) : [];
+  const tabs = boss ? [['overview', 'Overview'], ...TABS] : TABS;
+  if (office && !tabs.some(t => t[0] === ui.tab)) ui.tab = tabs[0][0];
+  const a = office ? alerts(state, now) : [];
   const navBtn = (text, on, fn, count = 0) => { const b = el('button', { className: on ? 'is-on' : '' }, el('span', { textContent: text }), count ? el('span', { className: 'count', textContent: count }) : null); b.setAttribute('aria-pressed', on); b.addEventListener('click', fn); return b; };
-  $('nav-wrap').hidden = v !== 'agent';
-  $('nav').replaceChildren(...TABS.map(([k, t]) => navBtn(t, v === 'agent' && ui.tab === k, () => { ui.tab = k; render(); window.scrollTo(0, 0); }, k === 'inbox' ? state.jobs.filter(j => j.status === 'new').length : 0)));
-  $('roles').replaceChildren(...ROLES.map(([k, t]) => navBtn(t, v === k, () => { state.view.role = k; if (k !== 'customer') state.view.job = ''; commit(); window.scrollTo(0, 0); }, k === 'worker' ? unread : 0)));
-  const who = select(state.workers.map(x => [x.id, `${x.name} · ${x.skill}`]), state.view.worker, { ariaLabel: 'Service person' });
-  who.addEventListener('change', () => { state.view.worker = who.value; state.view.job = ''; commit(); });
-  $('whobox').replaceChildren(...(v === 'worker' && !locked ? [field('Whose phone (demo)', who)] : []));
-  $('page-title').textContent = v === 'agent' ? TABS.find(t => t[0] === ui.tab)[1] : v === 'worker' ? (locked ? state.company : `${worker(state.view.worker).name}'s phone`) : v === 'customer' ? (locked ? state.company : 'Customer tracking page') : 'Manager overview';
-  $('top-actions').replaceChildren(...[a.length ? Object.assign(el('button', { className: `bell ${a[0].tone === 'late' ? 'is-late' : ''}`, textContent: `${a.length} need${a.length === 1 ? 's' : ''} attention` }), { onclick() { openDialog('Needs attention', alertList(a)); } }) : null, v === 'customer' ? null : face(me())].filter(Boolean));
-  $('app').className = `app app--${v}${v === 'agent' ? ` app--${ui.tab}` : ''}`;
-  $('app').replaceChildren(...[v === 'worker' ? workerView() : v === 'customer' ? customerView() : v === 'manager' ? managerView() : agentView()].flat());
+  $('nav').replaceChildren(...(office ? tabs.map(([k, t]) => navBtn(t, ui.tab === k, () => { ui.tab = k; render(); window.scrollTo(0, 0); }, k === 'inbox' ? state.jobs.filter(j => j.status === 'new').length : 0)) : []));
+  const acc = account(ui.user);
+  $('userbox').replaceChildren(...(office ? [face(acc.name), el('div', {}, el('strong', { textContent: acc.name }), el('span', { className: 'small', textContent: boss ? 'Manager' : 'Agent' })), button('Sign out', () => signOut(), 'btn--ghost btn--small')] : []));
+  $('page-title').textContent = office ? tabs.find(t => t[0] === ui.tab)[1] : state.company;
+  $('top-actions').replaceChildren(...[office ? searchBox() : null, a.length ? Object.assign(el('button', { className: `bell ${a[0].tone === 'late' ? 'is-late' : ''}`, textContent: `${a.length} need${a.length === 1 ? 's' : ''} attention` }), { onclick() { openDialog('Needs attention', alertList(a)); } }) : null,
+    v === 'worker' ? [face(acc.name), button('Sign out', () => signOut(), 'btn--small')] : null, v === 'login' || v === 'customer' ? themeButton('btn--small') : null].flat().filter(Boolean));
+  $('app').className = `app app--${v}${office ? ` app--${ui.tab}` : ''}`;
+  $('app').replaceChildren(...[v === 'login' ? loginView() : v === 'worker' ? workerView() : v === 'customer' ? customerView() : ui.tab === 'overview' ? managerView() : agentView()].flat());
   requestAnimationFrame(() => document.querySelectorAll('.thread--mini').forEach(t => { t.scrollTop = t.scrollHeight; }));
 }
-$('btn-reset').addEventListener('click', e => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Click again to reset'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Reset demo'; }, 4000); return; } state = reset(); ui.chat = ''; ui.tab = 'inbox'; delete b.dataset.sure; b.textContent = 'Reset demo'; commit(); toast('Demo data restored.'); });
-// a customer's tracking link opens straight on their job
-{ const m = /^#track=(J-\d+)$/.exec(location.hash); if (m && jobById(m[1])) { state.view.role = 'customer'; state.view.job = m[1]; ui.track = m[1]; } }
-// a service person's own link opens their jobs and nothing else: no menu, no other people
-{ const m = /^#me=(\w+)-(\w+)$/.exec(location.hash), w = m && state.workers.find(x => x.id === m[1] && x.key === m[2]); if (w) { state.view.role = 'worker'; state.view.worker = w.id; state.view.job = ''; ui.lock = w.id; } }
+// ---------- theme ----------
+function setTheme(t) { document.documentElement.dataset.theme = t; try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* not kept */ } document.querySelectorAll('.themebtn').forEach(b => { b.textContent = t === 'dark' ? 'Light mode' : 'Dark mode'; }); }
+function themeButton(kind) { const b = button(document.documentElement.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'), `themebtn ${kind}`); return b; }
+{ let t = 'dark'; try { t = localStorage.getItem(THEME_KEY) || 'dark'; } catch (e) { /* default */ } document.documentElement.dataset.theme = t; $('side-tools').prepend(themeButton('btn--ghost btn--small')); }
+
+$('btn-reset').addEventListener('click', e => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Click again to reset'; setTimeout(() => { delete b.dataset.sure; b.textContent = 'Reset demo'; }, 4000); return; } state = reset(); remember(); ui.chat = ''; delete b.dataset.sure; b.textContent = 'Reset demo'; commit(); toast('Demo data restored.'); });
+// a customer's tracking link opens straight on their one job, with no sign-in
+{ const m = /^#track=(J-\d+)$/.exec(location.hash); if (m && jobById(m[1])) { view.job = m[1]; ui.track = m[1]; } }
+try { ui.user = JSON.parse(sessionStorage.getItem(WHO_KEY) || 'null'); } catch (e) { ui.user = null; }
+{ const m = /^#me=(\w+)-/.exec(location.hash); if (m && ui.user && ui.user.id !== m[1]) ui.user = null; }
+applyUser();
+remember();
+addEventListener('hashchange', () => location.reload());
+// another tab changed the data (an agent in one tab, a service person in the other): show it here too
+const busy = () => dlg.open || ['INPUT', 'TEXTAREA', 'SELECT'].includes((document.activeElement || {}).tagName);
+const refresh = () => { takeIn(load()); remember(); ui.stale = false; render(); };
+addEventListener('storage', e => { if (e.key && !e.key.startsWith('service-desk:v')) return; if (busy()) ui.stale = true; else refresh(); });
+addEventListener('focusout', () => setTimeout(() => { if (ui.stale && !busy()) refresh(); }, 50));
+dlg.addEventListener('close', () => setTimeout(() => { if (ui.stale && !busy()) refresh(); }, 50));
+// sign out after 15 minutes without a click or a key
+{ let last = Date.now(); for (const ev of ['click', 'keydown', 'touchstart']) addEventListener(ev, () => { last = Date.now(); }, { passive: true }); setInterval(() => { if (ui.user && Date.now() - last > 15 * 60e3) { signOut('Signed out after 15 minutes without activity.'); toast('Signed out after 15 minutes without activity.'); } }, 30e3); }
 render();

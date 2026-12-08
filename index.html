@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,12 +16,11 @@
     <aside class="side">
       <div class="brand"><span class="brand__mark" aria-hidden="true"></span><div><strong id="company">Service Desk</strong><span class="small">Service Desk</span></div></div>
       <div id="nav-wrap"><span class="side__label">Agent desk</span><nav class="navlist" id="nav" aria-label="Agent desk"></nav></div>
-      <div><span class="side__label">View as (demo)</span><nav class="navlist" id="roles" aria-label="View as"></nav><div id="whobox"></div></div>
-      <div class="side__foot"><button class="btn btn--ghost btn--small" id="btn-reset">Reset demo</button><p class="small">Built by Roystan Passanha. Data is saved in this browser only. <a href="https://github.com/Roystan-passanha/service-desk">Source code</a></p></div>
+      <div class="side__foot"><div class="userbox" id="userbox"></div><div class="row" id="side-tools"><button class="btn btn--ghost btn--small" id="btn-reset">Reset demo</button></div><p class="small">Built by Roystan Passanha. Data is saved in this browser only. <a href="https://github.com/Roystan-passanha/service-desk">Source code</a></p></div>
     </aside>
     <div class="main">
       <header class="top"><h1 id="page-title">Inbox</h1><span class="spacer"></span><div class="top__actions" id="top-actions"></div></header>
-      <p class="banner" id="banner">Demo with made-up customers. The WhatsApp chat is simulated: use "New enquiry" and "Customer says" to play the customer's side. "View as" on the left shows what each person sees.</p>
+      <p class="banner" id="banner">Demo with made-up customers. The WhatsApp chat is simulated: use "New enquiry" and "Customer says" to play the customer's side. Open a second tab and sign in as a service person to see both sides at once.</p>
       <main id="app" class="app"></main>
     </div>
   </div>
