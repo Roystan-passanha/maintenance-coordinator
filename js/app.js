@@ -449,7 +449,7 @@ function loginView() {
   pin.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   drawSeg(); fill();
   const eg = state.jobs.find(j => j.status === 'quoted') || state.jobs[0];
-  return el('div', { className: 'login' }, el('div', { className: 'card login__card' }, el('div', { className: 'brand' }, el('span', { className: 'brand__mark', ariaHidden: 'true' }), el('div', {}, el('strong', { textContent: state.company }), el('span', { className: 'muted small', textContent: 'Service Desk' }))),
+  return el('div', { className: 'login' }, el('div', { className: 'card login__card' }, el('div', { className: 'brand' }, el('span', { className: 'brand__mark', ariaHidden: 'true' }), el('div', {}, el('strong', { textContent: state.company }), el('span', { className: 'muted small', textContent: 'Job desk for maintenance teams' }))),
     el('h1', { textContent: mine ? `Hello ${mine.name}, sign in` : 'Sign in' }), seg, field('Your name', who), field('PIN', pin), err, button('Sign in', go, 'btn--primary btn--big'),
     el('p', { className: 'muted small', textContent: 'Agents see the desk. A service person sees only their own jobs. Customers do not sign in, they get a tracking link.' })),
     el('div', { className: 'card login__card demo-logins' }, el('strong', { textContent: 'Demo logins' }), el('table', { className: 'lines' }, el('tbody', {}, [...accounts('office'), ...accounts('worker')].map(a => el('tr', {}, el('td', { textContent: a.label }), el('td', { className: 'num', textContent: a.pin }))))),
@@ -471,7 +471,7 @@ function render() {
   view.role = v === 'login' ? 'agent' : v;
   document.body.classList.toggle('is-locked', !office);
   $('company').textContent = state.company;
-  document.title = `${state.company} · Service Desk`;
+  document.title = state.company;
   const tabs = boss ? [['overview', 'Overview'], ...TABS] : TABS;
   if (office && !tabs.some(t => t[0] === ui.tab)) ui.tab = tabs[0][0];
   const a = office ? alerts(state, now) : [];

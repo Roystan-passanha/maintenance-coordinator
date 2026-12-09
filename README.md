@@ -1,12 +1,12 @@
-# Service Desk
+# Maintenance Co-ordinator
 
-![tests](https://github.com/Roystan-passanha/service-desk/actions/workflows/tests.yml/badge.svg)
+![tests](https://github.com/Roystan-passanha/maintenance-coordinator/actions/workflows/tests.yml/badge.svg)
 
 Job coordination for a maintenance company. A customer's WhatsApp message becomes a numbered job, the agent quotes and assigns it, the service person updates it from their phone, and every step is kept on record.
 
-**Try it:** https://roystan-passanha.github.io/service-desk/
+**Try it:** https://roystan-passanha.github.io/maintenance-coordinator/
 
-This is a working demo with made-up customers. The WhatsApp chat is simulated: "New enquiry" and "Customer says" play the customer's side. Switch roles at the top to see each person's screen.
+This is a working demo with a made-up company and customers. The WhatsApp chat is simulated: "New enquiry" and "Customer says" play the customer's side. Sign in with the demo PINs on the first page to see each person's screen.
 
 ## The four screens
 

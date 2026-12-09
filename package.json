@@ -1,5 +1,5 @@
 {
-  "name": "service-desk",
+  "name": "maintenance-coordinator",
   "version": "1.0.0",
   "description": "Job coordination for a maintenance company: customer chat, quotes, scheduling, field updates and records",
   "private": true,

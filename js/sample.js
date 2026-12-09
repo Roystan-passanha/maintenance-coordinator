@@ -82,5 +82,5 @@ export function sampleData(now) {
     j.doneAt = st + x.svc.mins * 60e3; j.status = method ? 'closed' : 'done'; j.closedAt = method ? j.doneAt + H : 0; j.signoff = { name: x.c.name, at: j.doneAt }; j.rating = { stars, comment: '', at: j.doneAt + H };
     j.payment = method ? { ...j.payment, status: 'paid', choice: method === 'Cash' ? 'cash' : 'online', method, amount: x.svc.price, at: j.doneAt } : j.payment; x.log(j.doneAt, 'System', 'Work done.', 'status'); }));
 
-  return { version: 4, access: [], company: 'Demo Home Services', currency: 'AED', seq: { c: customers.length, j: n }, services: SERVICES.map(s => ({ ...s })), workers, agents, customers, chats, jobs, view: { role: 'agent', agent: 'a1', worker: 'w3', job: '' } };
+  return { version: 5, access: [], company: 'Maintenance Co-ordinator', currency: 'AED', seq: { c: customers.length, j: n }, services: SERVICES.map(s => ({ ...s })), workers, agents, customers, chats, jobs, view: { role: 'agent', agent: 'a1', worker: 'w3', job: '' } };
 }
