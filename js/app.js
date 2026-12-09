@@ -91,7 +91,7 @@ function newEnquiry() {
   j.timeline.push({ at: now, who: 'System', text: `Request received on WhatsApp. Job ${j.id} opened for ${c.name} (${c.id}).` + (svc ? ` Looks like: ${svc.name}.` : ''), kind: 'status' });
   state.jobs.push(j);
   say(c.id, 'customer', e.text);
-  ui.chat = c.id; ui.tab = 'inbox';
+  ui.chat = c.id; ui.tab = 'inbox'; ui.pane = 'chat';
   commit();
   toast(`New WhatsApp message from ${c.name}. ${j.id} created.`);
 }
@@ -123,9 +123,9 @@ function inbox() {
   const chats = state.customers.filter(c => (state.chats[c.id] || []).length || jobsOf(c.id).length).map(c => { const list = state.chats[c.id] || [], last = list[list.length - 1]; return { c, last, at: last ? last.at : (currentJob(c.id) || { createdAt: 0 }).createdAt }; }).sort((a, b) => b.at - a.at);
   if (!ui.chat || !customer(ui.chat)) ui.chat = chats.length ? chats[0].c.id : '';
   const c = customer(ui.chat), j = c ? currentJob(c.id) : null;
-  const list = el('div', { className: 'pane' }, el('div', { className: 'pane__head' }, el('strong', { textContent: 'WhatsApp inbox' }), button('New enquiry', newEnquiry, 'btn--primary btn--small')),
-    el('div', { className: 'pane__body chatlist' }, chats.map(({ c: x, last }) => { const cj = currentJob(x.id); const b = el('button', { className: x.id === ui.chat ? 'is-on' : '' }, el('span', { className: 'chatlist__top' }, el('strong', { textContent: x.name }), cj ? pill(cj) : null), el('span', { className: 'chatlist__last', textContent: last ? `${last.from === 'agent' ? 'You: ' : ''}${last.text}` : 'No messages' }), el('span', { className: 'muted small', textContent: `${x.id} · ${x.phone}` })); b.addEventListener('click', () => { ui.chat = x.id; render(); }); return b; })));
-  if (!c) return el('div', { className: 'desk' }, list, el('div', { className: 'pane' }, el('p', { className: 'muted', style: 'padding:16px', textContent: 'No chats yet. Press "New enquiry".' })));
+  const list = el('div', { className: 'pane pane--list' }, el('div', { className: 'pane__head' }, el('strong', { textContent: 'WhatsApp inbox' }), button('New enquiry', newEnquiry, 'btn--primary btn--small')),
+    el('div', { className: 'pane__body chatlist' }, chats.map(({ c: x, last }) => { const cj = currentJob(x.id); const b = el('button', { className: x.id === ui.chat ? 'is-on' : '' }, el('span', { className: 'chatlist__top' }, el('strong', { textContent: x.name }), cj ? pill(cj) : null), el('span', { className: 'chatlist__last', textContent: last ? `${last.from === 'agent' ? 'You: ' : ''}${last.text}` : 'No messages' }), el('span', { className: 'muted small', textContent: `${x.id} · ${x.phone}` })); b.addEventListener('click', () => { ui.chat = x.id; ui.pane = 'chat'; render(); window.scrollTo(0, 0); }); return b; })));
+  if (!c) return el('div', { className: 'desk desk--list' }, list, el('div', { className: 'pane' }, el('p', { className: 'muted', style: 'padding:16px', textContent: 'No chats yet. Press "New enquiry".' })));
 
   const msgs = state.chats[c.id] || [];
   const thread = el('div', { className: 'pane__body thread' }, msgs.length ? msgs.map(m => el('div', { className: `msg msg--${m.from}` }, m.text, el('time', { textContent: stamp(m.at) }))) : el('div', { className: 'msg msg--system', textContent: 'No messages in this chat yet.' }));
@@ -135,11 +135,12 @@ function inbox() {
   const demo = input('', { placeholder: 'Customer says (demo): type their reply, for example an address or YES', ariaLabel: 'Customer reply, demo' });
   const sendDemo = () => { if (demo.value.trim()) customerSays(c.id, demo.value.trim()); };
   demo.addEventListener('keydown', e => { if (e.key === 'Enter') sendDemo(); });
-  const chat = el('div', { className: 'pane' }, el('div', { className: 'pane__head' }, el('div', {}, el('strong', { textContent: c.name }), el('div', { className: 'muted small', textContent: `${c.id} · ${c.phone} · ${jobsOf(c.id).length} job${jobsOf(c.id).length === 1 ? '' : 's'} on record` }))), thread,
+  const go = p => { ui.pane = p; render(); window.scrollTo(0, 0); };
+  const chat = el('div', { className: 'pane pane--chat' }, el('div', { className: 'pane__head' }, button('‹ Chats', () => go('list'), 'btn--small only-phone'), el('div', { style: 'flex:1;min-width:0' }, el('strong', { textContent: c.name }), el('div', { className: 'muted small', textContent: `${c.id} · ${c.phone} · ${jobsOf(c.id).length} job${jobsOf(c.id).length === 1 ? '' : 's'} on record` })), j ? button('Job details ›', () => go('job'), 'btn--small btn--primary only-phone') : null), thread,
     el('div', { className: 'composer' }, el('div', { className: 'quick' }, quickReplies(c, j).map(([label, body]) => { const b = el('button', { type: 'button', textContent: label, title: body }); b.addEventListener('click', () => { text.value = body; text.focus(); }); return b; })),
       el('div', { className: 'composer__row' }, text, button('Send', send, 'btn--primary')), el('div', { className: 'composer__row demo-row' }, demo, button('Customer sends', sendDemo))));
   requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
-  return el('div', { className: 'desk' }, list, chat, el('div', { className: 'pane pane--job' }, el('div', { className: 'pane__body' }, j ? jobPanel(j) : el('p', { className: 'muted', style: 'padding:16px', textContent: 'No job for this customer.' }))));
+  return el('div', { className: `desk desk--${ui.pane || 'list'}` }, list, chat, el('div', { className: 'pane pane--job' }, el('div', { className: 'pane__head only-phone' }, button('‹ Chat', () => go('chat'), 'btn--small'), el('strong', { textContent: c.name }), button('All chats', () => go('list'), 'btn--small')), el('div', { className: 'pane__body' }, j ? jobPanel(j) : el('p', { className: 'muted', style: 'padding:16px', textContent: 'No job for this customer.' }))));
 }
 
 // ---------- agent: the job panel ----------
@@ -355,12 +356,12 @@ function paymentsView() {
 function board() {
   const cols = [['New', ['new']], ['Quote sent', ['quoted']], ['Confirmed, not assigned', ['confirmed']], ['Scheduled', ['scheduled']], ['In the field', ['enroute', 'onsite', 'working']], ['Must come again', ['revisit']], ['Work done', ['done']], ['Closed', ['closed']]];
   return el('div', { className: 'board' }, cols.map(([name, stages]) => { const list = state.jobs.filter(j => stages.includes(j.status)).sort((a, b) => (slotStart(a) || a.createdAt) - (slotStart(b) || b.createdAt));
-    return el('section', { className: 'col' }, el('div', { className: 'col__h' }, el('span', { textContent: name }), el('span', { textContent: list.length })), list.slice(0, 12).map(j => { const c = customer(j.customer); const b = el('button', { className: 'jcard' }, el('strong', { textContent: `${j.id} · ${j.title}` }), el('span', { textContent: c.name }), el('span', { className: 'muted small', textContent: j.schedule ? `${worker(j.schedule.worker).name} · ${slotText(j)}` : `Opened ${day(j.createdAt)}` }), stages.length > 1 ? pill(j) : null); b.addEventListener('click', () => { ui.chat = c.id; ui.tab = 'inbox'; render(); }); return b; })); }));
+    return el('section', { className: 'col' }, el('div', { className: 'col__h' }, el('span', { textContent: name }), el('span', { textContent: list.length })), list.slice(0, 12).map(j => { const c = customer(j.customer); const b = el('button', { className: 'jcard' }, el('strong', { textContent: `${j.id} · ${j.title}` }), el('span', { textContent: c.name }), el('span', { className: 'muted small', textContent: j.schedule ? `${worker(j.schedule.worker).name} · ${slotText(j)}` : `Opened ${day(j.createdAt)}` }), stages.length > 1 ? pill(j) : null); b.addEventListener('click', () => { ui.chat = c.id; ui.tab = 'inbox'; ui.pane = 'chat'; render(); }); return b; })); }));
 }
 function customersTable() {
   return el('div', { className: 'card tablewrap' }, el('table', { className: 'data' }, el('thead', {}, el('tr', {}, ['ID', 'Name', 'Phone', 'Address', 'Type', 'Jobs', 'Latest job'].map(t => el('th', { textContent: t })))),
     el('tbody', {}, state.customers.map(c => { const js = jobsOf(c.id), tr = el('tr', { className: 'click', tabIndex: 0 }, el('td', { textContent: c.id }), el('td', { textContent: c.name }), el('td', { textContent: c.phone }), el('td', { textContent: c.address || 'Not given' }), el('td', {}, c.contract ? el('span', { className: 'pill pill--scheduled', textContent: `Contract ${c.contract.no}` }) : 'One-off'), el('td', { textContent: js.length }), el('td', {}, js[0] ? [`${js[0].id} · ${js[0].title} `, pill(js[0])] : 'None'));
-      const open = () => { ui.chat = c.id; ui.tab = 'inbox'; render(); }; tr.addEventListener('click', open); tr.addEventListener('keydown', e => { if (e.key === 'Enter') open(); }); return tr; }))));
+      const open = () => { ui.chat = c.id; ui.tab = 'inbox'; ui.pane = 'chat'; render(); }; tr.addEventListener('click', open); tr.addEventListener('keydown', e => { if (e.key === 'Enter') open(); }); return tr; }))));
 }
 function prices() {
   const row = s => el('tr', {}, el('td', {}, Object.assign(input(s.name, { ariaLabel: 'Service name' }), { onchange(e) { s.name = e.target.value.trim() || s.name; commit(); } })), el('td', {}, Object.assign(input(s.price, { type: 'number', min: 0, ariaLabel: 'Price' }), { onchange(e) { s.price = Math.max(0, Number(e.target.value) || 0); commit(); } })), el('td', {}, Object.assign(input(s.mins, { type: 'number', min: 15, step: 15, ariaLabel: 'Minutes' }), { onchange(e) { s.mins = Math.max(15, Number(e.target.value) || 60); commit(); } })),
@@ -371,7 +372,7 @@ function prices() {
     el('div', { className: 'row', style: 'margin-top:10px' }, button('Add a service', () => { state.services.push({ id: `s${Date.now()}`, name: 'New service', price: 100, mins: 60, keywords: [], tools: [], parts: [] }); commit(); })));
 }
 const TABS = [['inbox', 'Inbox'], ['list', 'Jobs list'], ['board', 'Jobs board'], ['schedule', 'Schedule'], ['payments', 'Payments'], ['team', 'Team'], ['customers', 'Customers'], ['prices', 'Price list']];
-const openJob = j => { ui.chat = j.customer; ui.tab = 'inbox'; render(); };
+const openJob = j => { ui.chat = j.customer; ui.tab = 'inbox'; ui.pane = 'job'; render(); window.scrollTo(0, 0); };
 const personLink = w => `${location.origin}${location.pathname}#me=${w.id}-${w.key}`;
 const face = (name, cls = '') => el('span', { className: `avatar ${cls}`, textContent: String(name || '?').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase(), title: name });
 /** Every job as rows, grouped the way the agent works through them. */
@@ -395,7 +396,7 @@ function teamView() {
 function agentView() {
   return [ui.tab === 'schedule' ? scheduleView() : ui.tab === 'payments' ? paymentsView() : ui.tab === 'list' ? jobsList() : ui.tab === 'board' ? board() : ui.tab === 'team' ? teamView() : ui.tab === 'customers' ? customersTable() : ui.tab === 'prices' ? prices() : inbox()];
 }
-const alertList = list => el('ul', { className: 'alerts', style: 'padding:12px' }, list.length ? list.map(x => { const b = el('button', { className: `note note--${x.tone === 'late' ? 'late' : x.tone === 'warn' ? 'warn' : 'info'}`, textContent: x.text }); b.addEventListener('click', () => { const j = jobById(x.job); if (dlg.open) dlg.close(); view.role = 'agent'; ui.tab = 'inbox'; ui.chat = j.customer; commit(); }); return el('li', {}, b); }) : el('li', { className: 'muted', textContent: 'Nothing needs attention.' }));
+const alertList = list => el('ul', { className: 'alerts', style: 'padding:12px' }, list.length ? list.map(x => { const b = el('button', { className: `note note--${x.tone === 'late' ? 'late' : x.tone === 'warn' ? 'warn' : 'info'}`, textContent: x.text }); b.addEventListener('click', () => { const j = jobById(x.job); if (dlg.open) dlg.close(); view.role = 'agent'; ui.tab = 'inbox'; ui.pane = 'job'; ui.chat = j.customer; commit(); }); return el('li', {}, b); }) : el('li', { className: 'muted', textContent: 'Nothing needs attention.' }));
 
 // ---------- service person (phone) ----------
 // Everything shown here is read from forWorker(), which carries no prices, quote or payments.
@@ -569,13 +570,15 @@ function render() {
   const v = ui.track ? 'customer' : !ui.user ? 'login' : ui.user.kind === 'worker' ? 'worker' : 'agent', office = v === 'agent', boss = office && ui.user.kind === 'manager';
   view.role = v === 'login' ? 'agent' : v;
   document.body.classList.toggle('is-locked', !office);
+  // on a phone an open chat or job takes the whole screen, like a messaging app
+  document.body.classList.toggle('is-focus', office && ui.tab === 'inbox' && Boolean(ui.pane) && ui.pane !== 'list');
   $('company').textContent = state.company;
   document.title = state.company;
   const tabs = boss ? [['overview', 'Overview'], ...TABS] : TABS;
   if (office && !tabs.some(t => t[0] === ui.tab)) ui.tab = tabs[0][0];
   const a = office ? alerts(state, now) : [];
   const navBtn = (text, on, fn, count = 0) => { const b = el('button', { className: on ? 'is-on' : '' }, el('span', { textContent: text }), count ? el('span', { className: 'count', textContent: count }) : null); b.setAttribute('aria-pressed', on); b.addEventListener('click', fn); return b; };
-  $('nav').replaceChildren(...(office ? tabs.map(([k, t]) => navBtn(t, ui.tab === k, () => { ui.tab = k; render(); window.scrollTo(0, 0); }, k === 'inbox' ? state.jobs.filter(j => j.status === 'new').length : k === 'payments' ? (x => x.toSend + x.forAccounts)(receivables(state, now)) : k === 'schedule' ? state.jobs.filter(j => ['confirmed', 'revisit'].includes(j.status)).length : 0)) : []));
+  $('nav').replaceChildren(...(office ? tabs.map(([k, t]) => navBtn(t, ui.tab === k, () => { ui.tab = k; if (k === 'inbox') ui.pane = 'list'; render(); window.scrollTo(0, 0); }, k === 'inbox' ? state.jobs.filter(j => j.status === 'new').length : k === 'payments' ? (x => x.toSend + x.forAccounts)(receivables(state, now)) : k === 'schedule' ? state.jobs.filter(j => ['confirmed', 'revisit'].includes(j.status)).length : 0)) : []));
   const acc = account(ui.user);
   $('userbox').replaceChildren(...(office ? [face(acc.name), el('div', {}, el('strong', { textContent: acc.name }), el('span', { className: 'small', textContent: boss ? 'Manager' : 'Agent' })), button('Sign out', () => signOut(), 'btn--ghost btn--small')] : []));
   $('page-title').textContent = office ? tabs.find(t => t[0] === ui.tab)[1] : state.company;

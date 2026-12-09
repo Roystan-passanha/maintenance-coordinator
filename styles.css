@@ -4,6 +4,7 @@
   --late: #c92f54; --late-wash: #fbe4ea; --warn: #8d6100; --warn-wash: #fcf1cf; --warn-ink: #5c4200; --ok: #2c7a5b; --ok-wash: #ddf3ea; --info: #3558b8; --info-wash: #e4ebfb; --teal: #227f86; --teal-wash: #def3f3; --bubble-in: #ffffff; --bubble-out: #dcf8d6; --bubble-sys: #fff7d6; --chat: #f1ece6; --pick: #f1f2fc; --field: #ffffff; --shadow: 0 10px 34px rgba(30, 31, 33, 0.16); --lift: 0 1px 3px rgba(30, 31, 33, 0.08); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+.only-phone { display: none !important; }
 body { min-height: 100vh; margin: 0; background: var(--surface); color: var(--text); font: 14px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
 h1, h2, h3, h4, p { margin: 0; }
 .muted { color: var(--text-2); } .small { font-size: 12.5px; }
@@ -66,8 +67,8 @@ textarea { width: 100%; min-height: 62px; resize: vertical; }
 .msg--agent { background: var(--bubble-out); align-self: flex-end; }
 .msg--system { align-self: center; background: var(--bubble-sys); font-size: 12.5px; text-align: center; max-width: 90%; }
 .msg time { display: block; text-align: right; font-size: 11px; color: var(--text-2); margin-top: 2px; }
-.composer { border-top: 1px solid var(--line); padding: 8px; display: grid; gap: 6px; }
-.composer__row { display: flex; gap: 6px; } .composer__row input { flex: 1; }
+.composer { border-top: 1px solid var(--line); padding: 8px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.composer__row { display: flex; gap: 6px; min-width: 0; } .composer__row input { flex: 1; min-width: 0; } .composer__row .btn { flex: none; }
 .quick { display: flex; gap: 6px; flex-wrap: wrap; }
 .quick button { font-size: 12.5px; border: 1px solid var(--line-2); color: var(--text); background: var(--surface); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
 .demo-row { background: var(--warn-wash); border-radius: 8px; padding: 6px; }
@@ -141,7 +142,12 @@ dialog::backdrop { background: rgba(10, 20, 17, 0.5); }
   .side { position: static; height: auto; padding: 10px; gap: 10px; } .side__label { padding-bottom: 3px; } .side__foot { display: none; }
   .navlist { display: flex; overflow-x: auto; gap: 4px; padding-bottom: 2px; } .navlist button { white-space: nowrap; flex: none; background: rgba(255, 255, 255, 0.06); }
   .top { padding: 10px 14px; position: static; } .top h1 { font-size: 18px; } .banner { padding: 7px 14px; } .app { padding: 12px; }
-  .desk { grid-template-columns: minmax(0, 1fr); min-height: 0; height: auto; } .desk .pane { max-height: 70vh; } .desk .pane--job { max-height: none; }
+  /* phone: one pane at a time. Chat list, then the chat, then the job. */
+  .desk { grid-template-columns: minmax(0, 1fr); min-height: 0; height: auto; } .desk .pane { display: none; max-height: none; border-right: 0; border-bottom: 0; }
+  .desk--list .pane--list, .desk--chat .pane--chat, .desk--job .pane--job { display: flex; }
+  .is-focus .side, .is-focus .top, .is-focus .banner { display: none; } .is-focus .app { padding: 0; } .is-focus .desk { border: 0; border-radius: 0; }
+  .desk--chat .pane--chat { height: 100dvh; } .desk--job .pane--job { min-height: 100dvh; } .desk--job .pane__head { position: sticky; top: 0; background: var(--surface); z-index: 4; } .only-phone { display: inline-flex !important; } .pane__head.only-phone { display: flex !important; }
+  .msg { max-width: 88%; }
   .cols2, .grid2 { grid-template-columns: minmax(0, 1fr); } .bell { font-size: 12px; padding: 4px 9px; }
 }
 
