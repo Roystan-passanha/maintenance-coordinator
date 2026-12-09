@@ -25,7 +25,7 @@ export const ENQUIRIES = [
 
 export function sampleData(now) {
   const H = 3600e3, D = 24 * H;
-  const workers = [{ id: 'w1', pin: '1001', off: false, key: 'q7m2x9', name: 'Imran', skill: 'Plumbing', phone: '050 555 0201' }, { id: 'w2', pin: '1002', off: false, key: 'h4t8k1', name: 'Rajesh', skill: 'Electrical', phone: '050 555 0202' }, { id: 'w3', pin: '1003', off: false, key: 'z3p6v5', name: 'Bilal', skill: 'AC and general', phone: '050 555 0203' }, { id: 'w4', pin: '1004', off: false, key: 'c9d2n7', name: 'Arjun', skill: 'Carpentry and painting', phone: '050 555 0204' }];
+  const workers = [{ id: 'w1', skills: ['s2', 's3', 's8'], pin: '1001', off: false, key: 'q7m2x9', name: 'Imran', skill: 'Plumbing', phone: '050 555 0201' }, { id: 'w2', skills: ['s1', 's5', 's8'], pin: '1002', off: false, key: 'h4t8k1', name: 'Rajesh', skill: 'Electrical', phone: '050 555 0202' }, { id: 'w3', skills: ['s4', 's1', 's8'], pin: '1003', off: false, key: 'z3p6v5', name: 'Bilal', skill: 'AC and general', phone: '050 555 0203' }, { id: 'w4', skills: ['s6', 's7', 's8'], pin: '1004', off: false, key: 'c9d2n7', name: 'Arjun', skill: 'Carpentry and painting', phone: '050 555 0204' }];
   const agents = [{ id: 'a1', name: 'Nadia', role: 'agent', pin: '1111' }, { id: 'a2', name: 'Kevin', role: 'agent', pin: '2222' }, { id: 'm1', name: 'Sana', role: 'manager', pin: '9999' }];
   const customers = [
     ['Sara Khan', '050 555 0101', 'Flat 804, Marina Heights, Dubai Marina'], ['Omar Haddad', '052 555 0102', 'Villa 12, Street 4, Al Barsha 1'], ['Priya Menon', '055 555 0103', 'Flat 310, Silver Tower, Business Bay'],
@@ -86,5 +86,5 @@ export function sampleData(now) {
   for (const j of jobs) { const c = customers.find(x => x.id === j.customer); if (c.contract && j.desc === 'Completed earlier.') { j.billing = 'contract'; j.payment = { ...j.payment, status: 'unpaid', choice: '', method: '', amount: 0, at: 0 }; if (c.id === 'C-0002') j.accounts = { at: j.doneAt + 2 * H, by: 'Nadia' }; j.timeline.push({ at: j.doneAt, who: 'System', text: `Covered by annual contract ${c.contract.no}.`, kind: 'payment' }); } }
   // one-off jobs waiting for money: one finished today, one two days old with the first message already sent
   { const late = jobs.find(j => j.status === 'done' && j.desc === 'Completed earlier.' && j.billing !== 'contract'); if (late) { late.payment.reminders = [{ at: late.doneAt + 10 * 60e3, by: 'System', level: 0 }]; late.payment.linkSeenAt = late.doneAt + 3 * H; } }
-  return { version: 6, access: [], company: 'Maintenance Co-ordinator', currency: 'AED', seq: { c: customers.length, j: n }, services: SERVICES.map(s => ({ ...s })), workers, agents, customers, chats, jobs, view: { role: 'agent', agent: 'a1', worker: 'w3', job: '' } };
+  return { version: 7, access: [], company: 'Maintenance Co-ordinator', currency: 'AED', seq: { c: customers.length, j: n }, services: SERVICES.map(s => ({ ...s })), workers, agents, customers, chats, jobs, view: { role: 'agent', agent: 'a1', worker: 'w3', job: '' } };
 }

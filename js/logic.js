@@ -232,3 +232,36 @@ export function receivables(state, now) {
     collectedWeek: state.jobs.filter(j => j.payment && j.payment.at >= week).reduce((a, j) => a + (j.payment.amount || 0), 0), forAccounts: contract.filter(c => !c.sentAt).length,
     ageing: [['Today', bucket(0, 0)], ['1 to 2 days', bucket(1, 2)], ['3 to 6 days', bucket(3, 6)], ['7 days or more', bucket(7, 1e9)]] };
 }
+
+/** The working day, in hours, and the gap kept between two jobs so the service person can travel. */
+export const DAY = { open: 8, close: 20, step: 30, travel: 30 };
+const ACTIVE = ['scheduled', 'enroute', 'onsite', 'working'];
+const toMin = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+const fromMin = m => `${pad(Math.floor(m / 60), 2)}:${pad(m % 60, 2)}`;
+/** True when this service person usually does this kind of work. Someone with no trades listed can do anything. */
+export const skilled = (worker, serviceId) => !serviceId || !(worker.skills || []).length || worker.skills.includes(serviceId);
+/** Jobs that would overlap a slot once travel time is allowed for. Empty means the slot can be booked. */
+export function busyWith(state, workerId, date, time, mins, exceptId = '', travel = DAY.travel) {
+  const a = toMin(time), b = a + mins;
+  return state.jobs.filter(j => j.id !== exceptId && j.schedule && j.schedule.worker === workerId && j.schedule.date === date && ACTIVE.includes(j.status) && toMin(j.schedule.time) < b + travel && toMin(j.schedule.time) + (j.schedule.mins || 60) + travel > a);
+}
+/** Every start time in the working day that a service person can take a job of this length. Never in the past. */
+export function freeSlots(state, workerId, date, mins, now, exceptId = '') {
+  const w = state.workers.find(x => x.id === workerId), today = isoDate(now), out = [];
+  if (!w || date < today || (w.off && date === today)) return out;
+  const d = new Date(now), earliest = date === today ? d.getHours() * 60 + d.getMinutes() + 30 : 0;
+  for (let m = DAY.open * 60; m + mins <= DAY.close * 60; m += DAY.step) if (m >= earliest && !busyWith(state, workerId, date, fromMin(m), mins, exceptId).length) out.push(fromMin(m));
+  return out;
+}
+/** What each service person has on a day, for the calendar. Finished jobs are shown too, so the day reads as it happened. */
+export function dayPlan(state, date, now) {
+  return state.workers.map(w => { const blocks = state.jobs.filter(j => j.schedule && j.schedule.worker === w.id && j.schedule.date === date && !['cancelled', 'confirmed', 'revisit'].includes(j.status)).map(j => ({ job: j.id, start: toMin(j.schedule.time), end: toMin(j.schedule.time) + (j.schedule.mins || 60), status: j.status })).sort((a, b) => a.start - b.start);
+    return { id: w.id, name: w.name, off: Boolean(w.off) && date === isoDate(now), blocks, busy: blocks.reduce((a, b) => a + b.end - b.start, 0) }; });
+}
+/** The best few bookings for a job: the right trade first, then the soonest start, then whoever has the lighter day. One per person per day. */
+export function suggest(state, job, now, days = 3, limit = 4) {
+  const svc = state.services.find(s => s.id === job.service), mins = (job.schedule && job.schedule.mins) || (svc ? svc.mins : 60), out = [];
+  for (let i = 0; i < days; i++) { const date = isoDate(now + i * 86400e3), plan = dayPlan(state, date, now);
+    for (const w of state.workers) { const slots = freeSlots(state, w.id, date, mins, now, job.id); if (slots.length) out.push({ worker: w.id, date, time: slots[0], skilled: skilled(w, job.service), load: plan.find(p => p.id === w.id).busy }); } }
+  return out.sort((a, b) => Number(b.skilled) - Number(a.skilled) || a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.load - b.load).slice(0, limit);
+}

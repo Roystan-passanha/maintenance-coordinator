@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { can, moveTo, detectService, missing, jobTotal, linesTotal, clashes, isRepeat, alerts, metrics, slotStart, blankJob, stageName, toolsFor, makeBrief, nextStep, workerNotices, forWorker, due, pay, settle, cashToCollect, nextReminder, receivables, contractValue, REMIND_DAYS } from '../js/logic.js';
+import { can, moveTo, detectService, missing, jobTotal, linesTotal, clashes, isRepeat, alerts, metrics, slotStart, blankJob, stageName, toolsFor, makeBrief, nextStep, workerNotices, forWorker, due, pay, settle, cashToCollect, nextReminder, receivables, contractValue, REMIND_DAYS, DAY, skilled, busyWith, freeSlots, dayPlan, suggest } from '../js/logic.js';
 import { sampleData } from '../js/sample.js';
 
 const services = [{ id: 's1', name: 'Bulb or light change', keywords: ['bulb', 'light', 'lamp', 'tube light'] }, { id: 's2', name: 'Blocked drain', keywords: ['blocked', 'blockage', 'drain', 'clogged', 'water not going'] }, { id: 's3', name: 'AC service', keywords: ['ac', 'air conditioner', 'cooling'] }];
@@ -156,4 +156,25 @@ test('contract visits are not charged to the customer and go to accounts', () =>
   assert.ok(can({ status: 'new' }, 'cover', 'agent') && !can({ status: 'new' }, 'cover', 'worker'));
   const a = alerts(s, now).map(x => x.text).join(' | ');
   assert.match(a, /Reminder 1 is due/); assert.match(a, /Send it to accounts/);
+});
+
+test('the calendar only offers starts that are free, in the working day and not in the past', () => {
+  const now = new Date(2026, 11, 9, 10, 10).getTime(), date = '2026-12-09';
+  const s = { services: [{ id: 'a', mins: 60 }, { id: 'b', mins: 60 }], workers: [{ id: 'w1', name: 'One', skills: ['a'] }, { id: 'w2', name: 'Two', skills: ['b'] }, { id: 'w3', name: 'Three', skills: ['b'], off: true }],
+    jobs: [{ id: 'J1', status: 'scheduled', schedule: { worker: 'w1', date, time: '12:00', mins: 60 } }, { id: 'J2', status: 'done', schedule: { worker: 'w1', date, time: '15:00', mins: 60 } }] };
+  assert.equal(busyWith(s, 'w1', date, '13:00', 60).length, 1, 'no travel gap after J1');
+  assert.equal(busyWith(s, 'w1', date, '13:30', 60).length, 0);
+  assert.equal(busyWith(s, 'w1', date, '10:30', 60).length, 0); assert.equal(busyWith(s, 'w1', date, '11:00', 60).length, 1);
+  assert.equal(busyWith(s, 'w1', date, '12:00', 60, 'J1').length, 0, 'a job does not clash with itself');
+  const free = freeSlots(s, 'w1', date, 60, now);
+  assert.deepEqual(free.slice(0, 2), ['13:30', '14:00']); assert.ok(free.includes('15:00'), 'a finished job frees its time'); assert.equal(free[free.length - 1], '19:00');
+  assert.equal(freeSlots(s, 'w2', date, 60, now)[0], '11:00', 'earliest start is 30 minutes from now, on the half hour');
+  assert.deepEqual(freeSlots(s, 'w3', date, 60, now), [], 'not available today'); assert.equal(freeSlots(s, 'w3', '2026-12-10', 60, now)[0], '08:00');
+  assert.deepEqual(freeSlots(s, 'w1', '2026-12-08', 60, now), [], 'yesterday');
+  assert.equal(freeSlots(s, 'w2', date, 13 * 60, now).length, 0);
+  assert.ok(skilled(s.workers[0], 'a') && !skilled(s.workers[0], 'b') && skilled({ skills: [] }, 'b'));
+  const plan = dayPlan(s, date, now); assert.equal(plan[0].blocks.length, 2); assert.equal(plan[0].busy, 120); assert.ok(plan[2].off);
+  const best = suggest(s, { id: 'J9', service: 'a' }, now);
+  assert.deepEqual([best[0].worker, best[0].date, best[0].time, best[0].skilled], ['w1', date, '13:30', true], 'the right trade comes first even when someone else is free sooner');
+  assert.ok(best.every(x => busyWith(s, x.worker, x.date, x.time, 60).length === 0)); assert.equal(DAY.travel, 30);
 });

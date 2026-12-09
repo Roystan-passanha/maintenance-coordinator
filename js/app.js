@@ -1,4 +1,4 @@
-import { STAGES, stageName, OPEN, REASONS, PAY, can, moveTo, pad, isoDate, hhmm, slotStart, detectService, missing, linesTotal, jobTotal, partsCost, clashes, isRepeat, alerts, metrics, blankJob, DECLINE, due, pay, settle, cashToCollect, makeBrief, nextStep, workerNotices, forWorker, nextReminder, receivables, contractValue, REMIND_DAYS } from './logic.js';
+import { STAGES, stageName, OPEN, REASONS, PAY, can, moveTo, pad, isoDate, hhmm, slotStart, detectService, missing, linesTotal, jobTotal, partsCost, clashes, isRepeat, alerts, metrics, blankJob, DECLINE, due, pay, settle, cashToCollect, makeBrief, nextStep, workerNotices, forWorker, nextReminder, receivables, contractValue, REMIND_DAYS, DAY, skilled, busyWith, freeSlots, dayPlan, suggest } from './logic.js';
 import { ENQUIRIES } from './sample.js';
 import { load, save, reset } from './store.js';
 
@@ -191,15 +191,15 @@ function jobPanel(j) {
     const s = j.schedule || {}, wsel = select([['', 'Choose a service person'], ...state.workers.map(w => [w.id, `${w.name} · ${w.skill}${w.off ? ' (not available today)' : ''}`])], s.worker, { ariaLabel: 'Service person' });
     const d = input(s.date || isoDate(Date.now()), { type: 'date', ariaLabel: 'Date' }), t = input(s.time || '', { type: 'time', ariaLabel: 'Start time', step: 900 }), mins = input(s.mins || (j.service ? service(j.service).mins : 60), { type: 'number', min: 15, step: 15, ariaLabel: 'Minutes' });
     const warn = el('p', { className: 'note note--late', hidden: true });
-    const check = () => { const hit = wsel.value && t.value ? clashes(state.jobs, wsel.value, d.value, t.value, Number(mins.value) || 60, j.id) : []; warn.hidden = !hit.length; if (hit.length) warn.textContent = `${worker(wsel.value).name} already has ${hit.map(h => `${h.id} at ${h.schedule.time}`).join(', ')} then. You can still book, but one of them will run late.`; };
+    const check = () => { const hit = wsel.value && t.value && d.value ? busyWith(state, wsel.value, d.value, t.value, Number(mins.value) || 60, j.id) : []; warn.hidden = !hit.length; if (hit.length) warn.textContent = `${worker(wsel.value).name} has ${hit.map(h => `${h.id} at ${h.schedule.time}`).join(' and ')} then (with ${DAY.travel} minutes for travel). Choose another time or person.`; };
     for (const n of [wsel, d, t, mins]) n.addEventListener('change', check);
     check();
     const editable = can(j, 'schedule', role);
     for (const n of [wsel, d, t, mins]) n.disabled = !editable;
-    parts.push(el('div', { className: 'sect' }, el('h4', { textContent: j.status === 'revisit' ? 'Book the next visit' : 'Assign' }), j.status === 'revisit' ? el('p', { className: 'note note--warn', textContent: `Must come again: ${j.revisitReason}.` }) : null, wsel, el('div', { className: 'grid2' }, field('Date', d), field('Start time', t)), field('Minutes allowed', mins), warn,
-      editable ? el('div', { className: 'row' }, button(j.status === 'scheduled' ? 'Change booking' : 'Assign and tell the customer', () => { if (!wsel.value || !d.value || !t.value) return toast('Choose a service person, a date and a start time.'); if (worker(wsel.value).off && d.value === isoDate(Date.now())) return toast(`${worker(wsel.value).name} marked themselves not available today. Pick someone else or another day.`);
-        const was = j.schedule, at = Date.now(); j.schedule = { worker: wsel.value, date: d.value, time: t.value, mins: Number(mins.value) || 60, assignedAt: was && was.worker === wsel.value ? was.assignedAt : at, changedAt: at };
-        if (!was || was.worker !== wsel.value) { j.ack = null; j.brief = makeBrief(j, state.services); } else j.brief = makeBrief(j, state.services, j.brief); j.declined = null; const w = worker(wsel.value); move(j, 'schedule', `Assigned to ${w.name} for ${slotText(j)}.`, `Booked: ${w.name} will come ${slotText(j)}. Follow the job: ${trackLink(j)}`); commit(); toast(`${w.name} has been sent ${j.id}. You will see when it is accepted.`); }, 'btn--primary')) : null));
+    parts.push(el('div', { className: 'sect' }, el('h4', { textContent: j.status === 'revisit' ? 'Book the next visit' : 'Assign' }), j.status === 'revisit' ? el('p', { className: 'note note--warn', textContent: `Must come again: ${j.revisitReason}.` }) : null,
+      editable && j.status !== 'scheduled' ? [el('span', { className: 'muted small', textContent: 'Free now, right trade first. Click one to fill the form:' }), slotChips(j, x => { wsel.value = x.worker; d.value = x.date; t.value = x.time; check(); })] : null,
+      wsel, el('div', { className: 'grid2' }, field('Date', d), field('Start time', t)), field('Minutes allowed', mins), warn,
+      editable ? el('div', { className: 'row' }, button(j.status === 'scheduled' ? 'Change booking' : 'Assign and tell the customer', () => { const err = bookJob(j, wsel.value, d.value, t.value, Number(mins.value) || 60); if (err) return toast(err); const w = worker(wsel.value); commit(); toast(`${w.name} has been sent ${j.id}. You will see when it is accepted.`); }, 'btn--primary'), button('Open the schedule', () => { ui.tab = 'schedule'; ui.calDate = d.value || isoDate(Date.now()); if (j.status !== 'scheduled') ui.pick = j.id; render(); })) : null));
   }
   if (j.declined && j.status === 'confirmed') parts.splice(parts.length - 1, 0, el('p', { className: 'note note--late', textContent: `${worker(j.declined.by).name} cannot take this job: ${j.declined.reason}. Assign someone else.` }));
   if (j.schedule && OPEN.has(j.status)) parts.push(briefPanel(j));
@@ -257,6 +257,56 @@ function briefPanel(j) {
     el('p', { className: 'muted small', textContent: `${first(w.name)} sees the customer's name and address, the problem, the work to do, this list and these messages. The phone number, the chat, prices and payments stay with you.` }));
   if (fresh.length) { fresh.forEach(m => { m.seenAt = now; }); save(state); }
   return box;
+}
+
+// ---------- agent: schedule ----------
+/** Book or re-book a job. Returns a sentence when the slot cannot be used, or nothing when it is booked. */
+function bookJob(j, wid, date, time, mins) {
+  const w = worker(wid), now = Date.now();
+  if (!w || !date || !time) return 'Choose a service person, a date and a start time.';
+  if (w.off && date === isoDate(now)) return `${w.name} marked themselves not available today. Pick someone else or another day.`;
+  const hit = busyWith(state, wid, date, time, mins, j.id);
+  if (hit.length) { const next = freeSlots(state, wid, date, mins, now, j.id).find(t => t > time); return `${w.name} has ${hit.map(h => `${h.id} at ${h.schedule.time}`).join(' and ')}. Jobs need ${DAY.travel} minutes between them for travel.${next ? ` Next free start that day: ${next}.` : ' No free start left that day.'}`; }
+  const was = j.schedule;
+  j.schedule = { worker: wid, date, time, mins, assignedAt: was && was.worker === wid ? was.assignedAt : now, changedAt: now };
+  if (!was || was.worker !== wid) { j.ack = null; j.brief = makeBrief(j, state.services); } else j.brief = makeBrief(j, state.services, j.brief);
+  j.declined = null;
+  move(j, 'schedule', `Assigned to ${w.name} for ${slotText(j)}.`, `Booked: ${w.name} will come ${slotText(j)}. Follow the job: ${trackLink(j)}`);
+  return '';
+}
+const dayLabel = date => { const [y, m, d] = date.split('-').map(Number); return day(new Date(y, m - 1, d, 12).getTime()); };
+const jobMins = j => (j.schedule && j.schedule.mins) || (j.service && service(j.service) ? service(j.service).mins : 60);
+/** One-click choices for a job: who is free and when, people with the right skill first. */
+function slotChips(j, onPick) {
+  const list = suggest(state, j, Date.now());
+  return list.length ? el('div', { className: 'quick' }, list.map(s => { const w = worker(s.worker); const b = el('button', { type: 'button', title: s.skilled ? `${w.name} does this kind of work` : `${w.name} is free but this is not their usual work`, textContent: `${first(w.name)} · ${dayLabel(s.date)} ${s.time}${s.skilled ? '' : ' (other trade)'}` }); b.addEventListener('click', () => onPick(s)); return b; })) : el('p', { className: 'muted small', textContent: 'Nobody is free in the next three days.' });
+}
+function scheduleView() {
+  const now = Date.now(), today = isoDate(now), date = ui.calDate || today, plan = dayPlan(state, date, now), PX = 0.95;
+  const shift = n => { const [y, m, d] = date.split('-').map(Number); ui.calDate = isoDate(new Date(y, m - 1, d + n, 12).getTime()); render(); };
+  const all = plan.flatMap(p => p.blocks), from = Math.min(DAY.open * 60, ...all.map(b => Math.floor(b.start / 60) * 60)), to = Math.max(DAY.close * 60, ...all.map(b => Math.ceil(b.end / 60) * 60));
+  const waiting = state.jobs.filter(j => ['confirmed', 'revisit'].includes(j.status)).sort((a, b) => a.createdAt - b.createdAt);
+  if (ui.pick && !waiting.some(j => j.id === ui.pick)) ui.pick = '';
+  const picked = jobById(ui.pick);
+  const pickDate = input(date, { type: 'date', ariaLabel: 'Day shown' }); pickDate.addEventListener('change', () => { if (pickDate.value) { ui.calDate = pickDate.value; render(); } });
+  const hours = []; for (let m = from; m < to; m += 60) hours.push(m);
+  const hhmmOf = m => `${pad(Math.floor(m / 60), 2)}:${pad(m % 60, 2)}`;
+  const col = p => { const w = worker(p.id), fit = picked ? skilled(w, picked.service) : true;
+    const body = el('div', { className: `cal__col ${picked ? 'is-armed' : ''} ${picked && !fit ? 'is-other' : ''}`, style: `height:${(to - from) * PX}px;background-size:100% ${60 * PX}px` });
+    if (picked && !p.off) for (const t of freeSlots(state, p.id, date, jobMins(picked), now, picked.id)) { const [h, mi] = t.split(':').map(Number), s = el('button', { type: 'button', className: 'cal__free', title: `Book ${picked.id} with ${w.name} at ${t}`, ariaLabel: `Book ${picked.id} with ${w.name} at ${t}`, style: `top:${(h * 60 + mi - from) * PX}px;height:${DAY.step * PX}px` }, el('span', { textContent: t })); s.addEventListener('click', () => { const err = bookJob(picked, p.id, date, t, jobMins(picked)); if (err) return toast(err); ui.pick = ''; commit(); toast(`${picked.id} booked with ${w.name}, ${dayLabel(date)} at ${t}.`); }); body.append(s); }
+    for (const b of p.blocks) { const j = jobById(b.job), blk = el('button', { type: 'button', className: `cal__job pill--${b.status}`, style: `top:${(b.start - from) * PX}px;height:${Math.max(26, (b.end - b.start) * PX - 2)}px`, title: `${j.id} · ${j.title} · ${customer(j.customer).name}` }, el('strong', { textContent: `${hhmmOf(b.start)} ${j.title}` }), el('span', { textContent: `${customer(j.customer).name} · ${stageName(b.status)}${b.status === 'scheduled' && !j.ack ? ' · not accepted' : ''}` })); blk.addEventListener('click', () => openJob(j)); body.append(blk); }
+    if (date === today) { const m = new Date(now).getHours() * 60 + new Date(now).getMinutes(); if (m >= from && m <= to) body.append(el('div', { className: 'cal__now', style: `top:${(m - from) * PX}px` })); }
+    if (p.off) body.append(el('div', { className: 'cal__off', textContent: 'Not available today' }));
+    return el('div', { className: 'cal__lane' }, el('div', { className: 'cal__head' }, face(w.name, 'avatar--sm'), el('div', {}, el('strong', { textContent: w.name }), el('span', { className: 'muted small', textContent: `${w.skill} · ${p.busy ? `${Math.round(p.busy / 6) / 10} h booked` : 'free all day'}` }))), body); };
+  const gutter = el('div', { className: 'cal__lane cal__lane--time' }, el('div', { className: 'cal__head' }), el('div', { className: 'cal__col cal__col--time', style: `height:${(to - from) * PX}px` }, hours.map(m => el('span', { style: `top:${(m - from) * PX}px`, textContent: hhmmOf(m) }))));
+  const side = el('div', { className: 'card cal__side' }, el('h3', { textContent: `Waiting to be booked (${waiting.length})` }),
+    waiting.length ? [el('p', { className: 'muted small', textContent: picked ? `Free starts for ${picked.id} are marked on the calendar. Click one to book, or use a suggestion below.` : 'Click a job. The calendar then shows every free start for it.' }),
+      el('div', { style: 'display:grid;gap:8px' }, waiting.map(j => { const c = customer(j.customer), on = j.id === ui.pick; const b = el('button', { className: `jcard ${on ? 'is-on' : ''}` }, el('strong', { textContent: `${j.id} · ${j.title}` }), el('span', { textContent: `${c.name} · ${jobMins(j)} min` }), el('span', { className: 'muted small', textContent: j.status === 'revisit' ? `Must come again: ${j.revisitReason}` : j.declined ? `${worker(j.declined.by).name} could not take it` : `Confirmed ${stamp(j.quote ? j.quote.acceptedAt || j.createdAt : j.createdAt)}` })); b.setAttribute('aria-pressed', on); b.addEventListener('click', () => { ui.pick = on ? '' : j.id; render(); });
+        return on ? el('div', { style: 'display:grid;gap:6px' }, b, slotChips(j, s => { const err = bookJob(j, s.worker, s.date, s.time, jobMins(j)); if (err) return toast(err); ui.pick = ''; ui.calDate = s.date; commit(); toast(`${j.id} booked with ${worker(s.worker).name}, ${dayLabel(s.date)} at ${s.time}.`); })) : b; }))]
+      : el('p', { className: 'note note--ok', textContent: 'Every confirmed job has a service person and a time.' }),
+    el('p', { className: 'muted small', textContent: `Working day ${DAY.open}:00 to ${DAY.close}:00. ${DAY.travel} minutes are kept free between jobs for travel. A job on the calendar opens when you click it.` }));
+  return [el('div', { className: 'row cal__bar' }, button('‹', () => shift(-1), 'btn--small'), button('Today', () => { ui.calDate = today; render(); }, 'btn--small'), button('›', () => shift(1), 'btn--small'), el('strong', { textContent: dayLabel(date) }), pickDate),
+    el('div', { className: 'cal__wrap' }, el('div', { className: 'sheet cal__scroll' }, el('div', { className: 'cal', style: `grid-template-columns:52px repeat(${plan.length}, minmax(150px, 1fr))` }, gutter, plan.map(col))), side)];
 }
 
 // ---------- agent: payments ----------
@@ -320,7 +370,7 @@ function prices() {
   return el('div', { className: 'card tablewrap' }, el('p', { className: 'muted small', style: 'margin-bottom:8px', textContent: 'Prices fill in the quote. The words column is how a new WhatsApp message is matched to a service. Tools and parts become the checklist on the service person\'s phone.' }), el('table', { className: 'data' }, el('thead', {}, el('tr', {}, ['Service', `Price (${state.currency})`, 'Minutes', 'Words that point to it', 'Tools to bring', 'Parts that may be needed'].map(t => el('th', { textContent: t })))), el('tbody', {}, state.services.map(row))),
     el('div', { className: 'row', style: 'margin-top:10px' }, button('Add a service', () => { state.services.push({ id: `s${Date.now()}`, name: 'New service', price: 100, mins: 60, keywords: [], tools: [], parts: [] }); commit(); })));
 }
-const TABS = [['inbox', 'Inbox'], ['list', 'Jobs list'], ['board', 'Jobs board'], ['payments', 'Payments'], ['team', 'Team'], ['customers', 'Customers'], ['prices', 'Price list']];
+const TABS = [['inbox', 'Inbox'], ['list', 'Jobs list'], ['board', 'Jobs board'], ['schedule', 'Schedule'], ['payments', 'Payments'], ['team', 'Team'], ['customers', 'Customers'], ['prices', 'Price list']];
 const openJob = j => { ui.chat = j.customer; ui.tab = 'inbox'; render(); };
 const personLink = w => `${location.origin}${location.pathname}#me=${w.id}-${w.key}`;
 const face = (name, cls = '') => el('span', { className: `avatar ${cls}`, textContent: String(name || '?').split(' ').map(x => x[0]).slice(0, 2).join('').toUpperCase(), title: name });
@@ -343,7 +393,7 @@ function teamView() {
     el('p', { className: 'muted small', style: 'grid-column:1/-1', textContent: 'Each service person has their own link and PIN. After signing in they see their jobs only, with no menu, no other people and no customer phone numbers. To message someone, open one of their jobs.' }));
 }
 function agentView() {
-  return [ui.tab === 'payments' ? paymentsView() : ui.tab === 'list' ? jobsList() : ui.tab === 'board' ? board() : ui.tab === 'team' ? teamView() : ui.tab === 'customers' ? customersTable() : ui.tab === 'prices' ? prices() : inbox()];
+  return [ui.tab === 'schedule' ? scheduleView() : ui.tab === 'payments' ? paymentsView() : ui.tab === 'list' ? jobsList() : ui.tab === 'board' ? board() : ui.tab === 'team' ? teamView() : ui.tab === 'customers' ? customersTable() : ui.tab === 'prices' ? prices() : inbox()];
 }
 const alertList = list => el('ul', { className: 'alerts', style: 'padding:12px' }, list.length ? list.map(x => { const b = el('button', { className: `note note--${x.tone === 'late' ? 'late' : x.tone === 'warn' ? 'warn' : 'info'}`, textContent: x.text }); b.addEventListener('click', () => { const j = jobById(x.job); if (dlg.open) dlg.close(); view.role = 'agent'; ui.tab = 'inbox'; ui.chat = j.customer; commit(); }); return el('li', {}, b); }) : el('li', { className: 'muted', textContent: 'Nothing needs attention.' }));
 
@@ -525,7 +575,7 @@ function render() {
   if (office && !tabs.some(t => t[0] === ui.tab)) ui.tab = tabs[0][0];
   const a = office ? alerts(state, now) : [];
   const navBtn = (text, on, fn, count = 0) => { const b = el('button', { className: on ? 'is-on' : '' }, el('span', { textContent: text }), count ? el('span', { className: 'count', textContent: count }) : null); b.setAttribute('aria-pressed', on); b.addEventListener('click', fn); return b; };
-  $('nav').replaceChildren(...(office ? tabs.map(([k, t]) => navBtn(t, ui.tab === k, () => { ui.tab = k; render(); window.scrollTo(0, 0); }, k === 'inbox' ? state.jobs.filter(j => j.status === 'new').length : k === 'payments' ? (x => x.toSend + x.forAccounts)(receivables(state, now)) : 0)) : []));
+  $('nav').replaceChildren(...(office ? tabs.map(([k, t]) => navBtn(t, ui.tab === k, () => { ui.tab = k; render(); window.scrollTo(0, 0); }, k === 'inbox' ? state.jobs.filter(j => j.status === 'new').length : k === 'payments' ? (x => x.toSend + x.forAccounts)(receivables(state, now)) : k === 'schedule' ? state.jobs.filter(j => ['confirmed', 'revisit'].includes(j.status)).length : 0)) : []));
   const acc = account(ui.user);
   $('userbox').replaceChildren(...(office ? [face(acc.name), el('div', {}, el('strong', { textContent: acc.name }), el('span', { className: 'small', textContent: boss ? 'Manager' : 'Agent' })), button('Sign out', () => signOut(), 'btn--ghost btn--small')] : []));
   $('page-title').textContent = office ? tabs.find(t => t[0] === ui.tab)[1] : state.company;

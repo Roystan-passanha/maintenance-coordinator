@@ -88,3 +88,7 @@ There are two kinds of customer, and the desk treats them differently.
 - Annual contract customer. The customer record holds a contract number and end date. The agent marks the visit as covered, the customer is not asked to pay, and the service person is told not to collect money. Finished visits are listed for the accounts department, sent across with one click, or downloaded as a CSV file. Extra work outside the contract is charged like a one-off job.
 
 The payment link opens the customer's tracking page. Online payment is simulated in this demo and asks for no card details. A live version would open a hosted page from a payment provider there.
+
+## Schedule
+
+The Schedule page shows a day with one column per service person and every booked job as a block. Jobs waiting for a booking are listed beside it. Click one and the calendar marks every start time that person can take it, with 30 minutes kept free between jobs for travel. Click a free start to book. The desk also suggests the soonest bookings, with people of the right trade first. A booking that would overlap another job is refused, on the calendar and in the job panel, and the next free start is given.
