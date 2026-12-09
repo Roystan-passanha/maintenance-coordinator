@@ -79,3 +79,12 @@ The layout follows the pattern of work-management tools such as Asana: dark side
 - Also new: search across jobs and customers, "not available today" for service people, dark and light mode.
 
 This login is a demonstration. PINs sit in the browser's storage where anyone with the page can read them. A live version must check the PIN on a server (for example Firebase or Supabase sign-in) and let the server decide what each account can read.
+
+## Getting paid
+
+There are two kinds of customer, and the desk treats them differently.
+
+- One-off customer. The agent quotes and the customer pays per job. When the service person marks the work done, the customer gets a WhatsApp message with the total and a payment link. The Payments page lists every job still unpaid, how many days it has waited, what has been sent, and whether the customer opened the link. Reminders fall due 1, 3 and 7 days later and are sent with one click. Each message is written into the job record.
+- Annual contract customer. The customer record holds a contract number and end date. The agent marks the visit as covered, the customer is not asked to pay, and the service person is told not to collect money. Finished visits are listed for the accounts department, sent across with one click, or downloaded as a CSV file. Extra work outside the contract is charged like a one-off job.
+
+The payment link opens the customer's tracking page. Online payment is simulated in this demo and asks for no card details. A live version would open a hosted page from a payment provider there.

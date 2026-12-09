@@ -21,6 +21,7 @@ const MOVES = {
   comeAgain:  { role: 'worker', from: ['onsite', 'working'], to: 'revisit' },
   close:      { role: 'agent', from: ['done'], to: 'closed' },
   reopen:     { role: 'agent', from: ['done', 'closed'], to: 'revisit' },
+  cover:      { role: 'agent', from: ['new', 'quoted'], to: 'confirmed' },
   cancel:     { role: 'agent', from: ['new', 'quoted', 'confirmed', 'scheduled', 'revisit'], to: 'cancelled' }
 };
 export const can = (job, move, role) => Boolean(MOVES[move] && MOVES[move].role === role && MOVES[move].from.includes(job.status));
@@ -52,7 +53,9 @@ export function missing(customer, job) {
 
 export const linesTotal = lines => lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.price) || 0), 0);
 /** Quote plus the extra work the customer has approved. */
-export function jobTotal(job) { return linesTotal(job.quote ? job.quote.lines : []) + (job.extra || []).filter(e => e.status === 'approved').reduce((a, e) => a + e.price, 0); }
+export function jobTotal(job) { return (job.billing === 'contract' ? 0 : linesTotal(job.quote ? job.quote.lines : [])) + (job.extra || []).filter(e => e.status === 'approved').reduce((a, e) => a + e.price, 0); }
+/** What a contract visit is worth, for the accounts department. The customer is not charged for it. */
+export const contractValue = job => (job.billing === 'contract' ? linesTotal(job.quote ? job.quote.lines : []) : 0);
 /** What the customer still owes: the total less what has been paid so far. */
 export const due = job => Math.max(0, Math.round((jobTotal(job) - ((job.payment && job.payment.amount) || 0)) * 100) / 100);
 /** Record money received and work out whether the job is now paid in full. */
@@ -100,8 +103,9 @@ export function alerts(state, now) {
     if (j.payment && j.payment.held) out.push({ tone: 'warn', job: j.id, text: `${who}: ${name(j.payment.held.by)} is holding ${state.currency} ${j.payment.held.amount} in cash. Mark it when it is handed in.` });
     if (j.declined && j.status === 'confirmed') out.push({ tone: 'late', job: j.id, text: `${who}: ${name(j.declined.by)} cannot take the job (${j.declined.reason}). Assign someone else.` });
     if ((j.extra || []).some(e => e.status === 'pending')) out.push({ tone: 'warn', job: j.id, text: `${who}: extra work is waiting for the customer's approval.` });
+    { const r = nextReminder(j, now); if (r && r.isDue && (!j.payment || !j.payment.held)) out.push({ tone: r.level >= 2 ? 'late' : 'warn', job: j.id, text: r.level === 0 ? `${who}: work is done and ${state.currency} ${r.owes} is unpaid. Send the payment link.` : `${who}: ${state.currency} ${r.owes} unpaid for ${r.days} day${r.days === 1 ? '' : 's'}. Reminder ${r.level} is due.` }); }
+    if (j.billing === 'contract' && j.doneAt && !j.accounts) out.push({ tone: 'info', job: j.id, text: `${who}: contract visit finished. Send it to accounts.` });
     if (j.status === 'done') out.push({ tone: 'info', job: j.id, text: `${who}: work is done. Check the photos and close the job.` });
-    if (['done', 'closed'].includes(j.status) && due(j) > 0 && j.doneAt && now - j.doneAt > 24 * 3600e3) out.push({ tone: 'warn', job: j.id, text: `${who}: finished over a day ago and still unpaid.` });
   }
   const rank = { late: 0, warn: 1, info: 2 };
   return out.sort((x, y) => rank[x.tone] - rank[y.tone]);
@@ -131,7 +135,7 @@ export function metrics(state, now) {
 }
 
 /** A new record with every field present, so the rest of the code never has to check for gaps. */
-export const blankJob = () => ({ id: '', customer: '', service: '', title: '', desc: '', status: 'new', createdAt: 0, agent: '', quote: null, schedule: null, ack: null, brief: null, thread: [], extra: [], parts: [], photos: [], visits: [], signoff: null, payment: { status: 'unpaid', choice: '', method: '', amount: 0, at: 0, held: null }, declined: null, rating: null, timeline: [], revisitReason: '', doneAt: 0, closedAt: 0 });
+export const blankJob = () => ({ id: '', customer: '', service: '', title: '', desc: '', status: 'new', createdAt: 0, agent: '', quote: null, schedule: null, ack: null, brief: null, thread: [], extra: [], parts: [], photos: [], visits: [], signoff: null, billing: 'direct', accounts: null, payment: { status: 'unpaid', choice: '', method: '', amount: 0, at: 0, held: null, reminders: [], linkSeenAt: 0 }, declined: null, rating: null, timeline: [], revisitReason: '', doneAt: 0, closedAt: 0 });
 
 /** Tools to bring and parts that may be needed, taken from the job's service and from every priced line that matches a service. */
 export function toolsFor(job, services) {
@@ -200,6 +204,31 @@ export function forWorker(job, state) {
     parts: (job.parts || []).map(p => ({ name: p.name, qty: p.qty || 1 })),
     photos: job.photos || [], visits: job.visits || [], signoff: job.signoff,
     record: (job.timeline || []).filter(t => !MONEY_KINDS.has(t.kind) && !mentionsMoney.test(t.text)).map(t => ({ at: t.at, who: t.who, text: t.text })),
-    collect: cash > 0 ? { mode: 'cash', cash } : owes <= 0 && jobTotal(job) > 0 ? { mode: 'paid' } : job.payment && job.payment.choice === 'online' ? { mode: 'online' } : { mode: 'wait' }
+    collect: cash > 0 ? { mode: 'cash', cash } : jobTotal(job) <= 0 && job.billing === 'contract' ? { mode: 'none' } : owes <= 0 && jobTotal(job) > 0 ? { mode: 'paid' } : job.payment && job.payment.choice === 'online' ? { mode: 'online' } : { mode: 'wait' }
   };
+}
+
+/** Days after the work is done on which the customer is sent the payment link, then reminders 1, 2 and 3. */
+export const REMIND_DAYS = [0, 1, 3, 7];
+/**
+ * The next payment message owed to a customer, or null when nothing is owed
+ * (paid, covered by a contract, cash being collected at the door, or all reminders sent).
+ */
+export function nextReminder(job, now) {
+  if (!job.doneAt || job.billing === 'contract' && jobTotal(job) <= 0) return null;
+  const owes = due(job); if (owes <= 0) return null;
+  const sent = (job.payment.reminders || []).length, days = Math.floor((now - job.doneAt) / 86400e3);
+  if (sent >= REMIND_DAYS.length) return { level: sent, owes, days, dueAt: Infinity, isDue: false, done: true };
+  const last = sent ? job.payment.reminders[sent - 1].at : 0, dueAt = Math.max(job.doneAt + REMIND_DAYS[sent] * 86400e3, last ? last + 20 * 3600e3 : 0);
+  return { level: sent, owes, days, dueAt, isDue: now >= dueAt, done: false };
+}
+/** Everything the agent needs to chase money: who owes what, for how long, and the contract visits accounts must bill. */
+export function receivables(state, now) {
+  const name = id => (state.customers.find(c => c.id === id) || { name: 'Customer' }).name;
+  const open = state.jobs.filter(j => j.doneAt && due(j) > 0).map(j => { const r = nextReminder(j, now); return { job: j.id, customer: name(j.customer), owes: due(j), days: Math.floor((now - j.doneAt) / 86400e3), choice: j.payment.choice, held: Boolean(j.payment.held), sent: (j.payment.reminders || []).length, lastAt: (j.payment.reminders || []).length ? j.payment.reminders[j.payment.reminders.length - 1].at : 0, seenAt: j.payment.linkSeenAt || 0, next: r }; }).sort((a, b) => b.days - a.days || b.owes - a.owes);
+  const contract = state.jobs.filter(j => j.billing === 'contract' && j.doneAt).map(j => ({ job: j.id, customer: name(j.customer), value: contractValue(j), doneAt: j.doneAt, sentAt: j.accounts ? j.accounts.at : 0 })).sort((a, b) => a.sentAt - b.sentAt || b.doneAt - a.doneAt);
+  const week = now - 7 * 86400e3, bucket = (lo, hi) => open.filter(r => r.days >= lo && r.days <= hi).reduce((a, r) => a + r.owes, 0);
+  return { open, contract, outstanding: open.reduce((a, r) => a + r.owes, 0), overdue: open.filter(r => r.days >= 3).reduce((a, r) => a + r.owes, 0), toSend: open.filter(r => r.next && r.next.isDue && !r.held).length,
+    collectedWeek: state.jobs.filter(j => j.payment && j.payment.at >= week).reduce((a, j) => a + (j.payment.amount || 0), 0), forAccounts: contract.filter(c => !c.sentAt).length,
+    ageing: [['Today', bucket(0, 0)], ['1 to 2 days', bucket(1, 2)], ['3 to 6 days', bucket(3, 6)], ['7 days or more', bucket(7, 1e9)]] };
 }

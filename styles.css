@@ -169,3 +169,6 @@ dialog::backdrop { background: rgba(10, 20, 17, 0.5); }
 .search__out button { display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; background: none; border: 0; padding: 8px; border-radius: 6px; cursor: pointer; } .search__out button:hover, .search__out button:focus-visible { background: var(--raised); } .search__out p { padding: 8px; }
 .timeline li.bad { color: var(--late); }
 @media (max-width: 860px) { .search input { width: 130px; } .side__foot { display: grid; margin-top: 0; } .side__foot p { display: none; } .userbox { border-top: 0; padding: 0; } }
+
+/* payments */
+table.pay td { white-space: normal; vertical-align: top; } table.pay .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; } table.pay td:last-child { min-width: 250px; } .app--payments { background: var(--page); }

@@ -2,10 +2,10 @@
 // Every screen reads and writes through load() and save(), so a shared database (Firebase, Supabase) can replace this one file later.
 import { sampleData } from './sample.js';
 
-const KEY = 'service-desk:v5';
+const KEY = 'service-desk:v6';
 let memory = null;
 export function load(now = Date.now()) {
-  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.version === 5 && Array.isArray(d.jobs)) return d; } } catch (e) { /* fall through */ }
+  try { const raw = localStorage.getItem(KEY); if (raw) { const d = JSON.parse(raw); if (d && d.version === 6 && Array.isArray(d.jobs)) return d; } } catch (e) { /* fall through */ }
   return memory || sampleData(now);
 }
 /** Returns false when the browser would not keep the data (private window, or storage full of photos). */

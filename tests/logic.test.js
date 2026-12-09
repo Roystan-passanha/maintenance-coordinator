@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { can, moveTo, detectService, missing, jobTotal, linesTotal, clashes, isRepeat, alerts, metrics, slotStart, blankJob, stageName, toolsFor, makeBrief, nextStep, workerNotices, forWorker, due, pay, settle, cashToCollect } from '../js/logic.js';
+import { can, moveTo, detectService, missing, jobTotal, linesTotal, clashes, isRepeat, alerts, metrics, slotStart, blankJob, stageName, toolsFor, makeBrief, nextStep, workerNotices, forWorker, due, pay, settle, cashToCollect, nextReminder, receivables, contractValue, REMIND_DAYS } from '../js/logic.js';
 import { sampleData } from '../js/sample.js';
 
 const services = [{ id: 's1', name: 'Bulb or light change', keywords: ['bulb', 'light', 'lamp', 'tube light'] }, { id: 's2', name: 'Blocked drain', keywords: ['blocked', 'blockage', 'drain', 'clogged', 'water not going'] }, { id: 's3', name: 'AC service', keywords: ['ac', 'air conditioner', 'cooling'] }];
@@ -126,4 +126,34 @@ test('the office is told about extra work to price, cash being held and a declin
   const a = alerts(s, now).map(x => x.text).join(' | ');
   assert.match(a, /found extra work on site/); assert.match(a, /Imran is holding AED 90 in cash/); assert.match(a, /Bilal cannot take the job \(Not well today\)/);
   assert.equal(workerNotices(s, 'w1', now).filter(n => n.kind === 'extra').length, 0);
+});
+
+test('payment reminders follow the schedule and stop when paid', () => {
+  const D = 86400e3, t0 = new Date(2026, 11, 1, 10, 0).getTime();
+  const j = { ...blankJob(), quote: { lines: [{ name: 'Leak', qty: 1, price: 180 }] }, doneAt: t0 };
+  assert.deepEqual(REMIND_DAYS, [0, 1, 3, 7]);
+  let r = nextReminder(j, t0 + 60e3); assert.equal(r.level, 0); assert.ok(r.isDue); assert.equal(r.owes, 180);
+  j.payment.reminders.push({ at: t0 + 60e3, by: 'System', level: 0 });
+  assert.equal(nextReminder(j, t0 + 5 * 3600e3).isDue, false);
+  r = nextReminder(j, t0 + D + 60e3); assert.equal(r.level, 1); assert.ok(r.isDue);
+  j.payment.reminders.push({ at: t0 + 2.9 * D, by: 'Nadia', level: 1 });
+  assert.equal(nextReminder(j, t0 + 3 * D + 60e3).isDue, false, 'not twice within 20 hours');
+  assert.ok(nextReminder(j, t0 + 4 * D).isDue);
+  pay(j, 'Online', 180, t0 + 4 * D); assert.equal(nextReminder(j, t0 + 9 * D), null);
+  assert.equal(nextReminder({ ...blankJob(), quote: j.quote }, t0), null, 'nothing before the work is done');
+});
+test('contract visits are not charged to the customer and go to accounts', () => {
+  const now = new Date(2026, 11, 9, 11, 0).getTime(), s = sampleData(now);
+  const c = s.jobs.find(j => j.billing === 'contract');
+  assert.equal(jobTotal(c), 0); assert.equal(due(c), 0); assert.ok(contractValue(c) > 0); assert.equal(nextReminder(c, now), null);
+  assert.deepEqual(forWorker(c, s).collect, { mode: 'none' });
+  c.extra.push({ id: 'x', desc: 'Outside the contract', price: 75, status: 'approved' }); assert.equal(due(c), 75);
+  const r = receivables(s, now);
+  assert.ok(r.contract.length >= 2 && r.forAccounts >= 1);
+  assert.ok(r.open.every(x => x.owes > 0) && r.open.some(x => x.job === c.id));
+  assert.equal(r.outstanding, r.open.reduce((a, x) => a + x.owes, 0));
+  assert.equal(r.ageing.reduce((a, x) => a + x[1], 0), r.outstanding);
+  assert.ok(can({ status: 'new' }, 'cover', 'agent') && !can({ status: 'new' }, 'cover', 'worker'));
+  const a = alerts(s, now).map(x => x.text).join(' | ');
+  assert.match(a, /Reminder 1 is due/); assert.match(a, /Send it to accounts/);
 });

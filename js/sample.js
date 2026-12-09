@@ -31,7 +31,7 @@ export function sampleData(now) {
     ['Sara Khan', '050 555 0101', 'Flat 804, Marina Heights, Dubai Marina'], ['Omar Haddad', '052 555 0102', 'Villa 12, Street 4, Al Barsha 1'], ['Priya Menon', '055 555 0103', 'Flat 310, Silver Tower, Business Bay'],
     ['John Mathew', '056 555 0104', 'Flat 1502, Lake View, JLT Cluster B'], ['Aisha Rahman', '050 555 0105', 'Flat 207, Al Karama Building 6, Karama'], ['Daniel Cruz', '054 555 0106', 'Flat 611, Skycourts Tower D, Dubailand'],
     ['Noura Saleh', '050 555 0107', 'Villa 3, Mirdif Street 22'], ['Vikram Shah', '055 555 0108', 'Flat 1105, Churchill Tower, Business Bay'], ['Customer 0109', '052 555 0109', '']
-  ].map(([name, phone, address], i) => ({ id: `C-${pad(i + 1)}`, name, phone, address, createdAt: now - (40 - i * 3) * D }));
+  ].map(([name, phone, address], i) => ({ id: `C-${pad(i + 1)}`, name, phone, address, createdAt: now - (40 - i * 3) * D, contract: i === 1 ? { no: 'AMC-1042', until: isoDate(now + 200 * D) } : i === 6 ? { no: 'AMC-1067', until: isoDate(now + 95 * D) } : null }));
   const chats = {}, jobs = [];
   const say = (c, from, text, at) => { (chats[c] = chats[c] || []).push({ from, text, at }); };
   let n = 0;
@@ -82,5 +82,9 @@ export function sampleData(now) {
     j.doneAt = st + x.svc.mins * 60e3; j.status = method ? 'closed' : 'done'; j.closedAt = method ? j.doneAt + H : 0; j.signoff = { name: x.c.name, at: j.doneAt }; j.rating = { stars, comment: '', at: j.doneAt + H };
     j.payment = method ? { ...j.payment, status: 'paid', choice: method === 'Cash' ? 'cash' : 'online', method, amount: x.svc.price, at: j.doneAt } : j.payment; x.log(j.doneAt, 'System', 'Work done.', 'status'); }));
 
-  return { version: 5, access: [], company: 'Maintenance Co-ordinator', currency: 'AED', seq: { c: customers.length, j: n }, services: SERVICES.map(s => ({ ...s })), workers, agents, customers, chats, jobs, view: { role: 'agent', agent: 'a1', worker: 'w3', job: '' } };
+    // annual-contract customers: their finished visits go to accounts, nobody chases the customer
+  for (const j of jobs) { const c = customers.find(x => x.id === j.customer); if (c.contract && j.desc === 'Completed earlier.') { j.billing = 'contract'; j.payment = { ...j.payment, status: 'unpaid', choice: '', method: '', amount: 0, at: 0 }; if (c.id === 'C-0002') j.accounts = { at: j.doneAt + 2 * H, by: 'Nadia' }; j.timeline.push({ at: j.doneAt, who: 'System', text: `Covered by annual contract ${c.contract.no}.`, kind: 'payment' }); } }
+  // one-off jobs waiting for money: one finished today, one two days old with the first message already sent
+  { const late = jobs.find(j => j.status === 'done' && j.desc === 'Completed earlier.' && j.billing !== 'contract'); if (late) { late.payment.reminders = [{ at: late.doneAt + 10 * 60e3, by: 'System', level: 0 }]; late.payment.linkSeenAt = late.doneAt + 3 * H; } }
+  return { version: 6, access: [], company: 'Maintenance Co-ordinator', currency: 'AED', seq: { c: customers.length, j: n }, services: SERVICES.map(s => ({ ...s })), workers, agents, customers, chats, jobs, view: { role: 'agent', agent: 'a1', worker: 'w3', job: '' } };
 }
